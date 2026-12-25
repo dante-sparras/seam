@@ -1,15 +1,20 @@
-# Project
+# Seam
 
-This repository was made from the `enpaze/starter` template. The template brings no stack: no language, framework, package manager or build tool. It brings only the checks that fit any stack.
+One mouse and keyboard across Windows computers, for a person and their agents. There is no app code yet.
+
+- Before you build or change a feature, read [the v1 spec](wiki/spec.md). It sets the scope, the behavior and the milestones.
+- Before you name something, use the words in [the glossary](wiki/GLOSSARY.md).
+- Before you change the architecture, a dependency, permissions or the license, read the matching decision in [the wiki index](wiki/index.md).
+- Write sharing code from documentation and observed behavior. Deskflow, Lan Mouse and TwinDesk are GPL, and Seam is MIT.
 
 ## Stack
 
-None yet. When you choose one:
+Rust, for Windows 11. The first change that adds code also:
 
-- Add its format, lint, type and test commands to `scripts/check.ps1`, each as a step with a fix in `$fixes`. CI runs every step.
-- Add its package ecosystem to `.github/dependabot.yml`, with the `chore` prefix the other entry uses.
-- Add its build output and caches to `.gitignore`.
-- Replace this section with the stack, and add a project structure section once folders exist.
+- Adds its format, lint and test commands to `scripts/check.ps1`, each as a step with a fix in `$fixes`. CI runs every step.
+- Adds `cargo` to `.github/dependabot.yml`, with the `chore` prefix the other entry uses.
+- Adds its build output to `.gitignore`.
+- Replaces this list with the project structure.
 
 ## Before you finish
 
@@ -24,3 +29,17 @@ None yet. When you choose one:
 - Pull request titles follow [Conventional Commits](https://www.conventionalcommits.org). The squash merge makes the title the commit on `main`. `scripts/conventional.ps1 -Title <title> -Branch <branch>` checks both, and CI runs it on every pull request.
 - Merge only by squash. Turn on auto-merge with `gh pr merge --auto --squash`, and the pull request merges when the `ci` check passes.
 - The scripts in `scripts/` are PowerShell 7, which every GitHub runner has. `scripts/test-scripts.ps1` tests them, and `scripts/check.ps1` runs those tests.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs are GitHub issues in `dante-sparras/seam`, managed with `gh`. See `wiki/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default roles, each label named after its role. See `wiki/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `wiki/GLOSSARY.md` and `wiki/adr/`. See `wiki/agents/domain.md`.
