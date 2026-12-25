@@ -1,7 +1,7 @@
 use std::{ffi::OsString, time::Duration};
 
 use clap::Parser;
-use seam_ipc::Instance;
+use seam_core::Instance;
 use tokio::sync::Notify;
 use windows_service::{
     define_windows_service,

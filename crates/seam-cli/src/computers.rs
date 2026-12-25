@@ -1,6 +1,6 @@
-use seam_ipc::Instance;
+use seam_core::Instance;
 
-use crate::app::RunningApp;
+use crate::{app::RunningApp, permissions};
 
 pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
     let computers = RunningApp::of(instance)?.computers().await?;
@@ -17,7 +17,11 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
         } else {
             "not connected"
         };
-        println!("{}: {connection}", computer.name);
+        println!(
+            "{}: {connection}, may {}",
+            computer.name,
+            permissions::in_words(&computer.may)
+        );
     }
     Ok(())
 }

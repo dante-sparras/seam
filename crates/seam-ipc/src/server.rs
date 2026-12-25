@@ -10,7 +10,7 @@ use tokio::{
 use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY};
 
 use crate::{
-    instance::Endpoint,
+    endpoint::Endpoint,
     message::{Program, receive, send},
     win32::{create_pipe, current_account},
 };
@@ -59,14 +59,15 @@ impl<P: Program + 'static> Listener<P> {
         })
     }
 
-    pub async fn serve<H>(self, handler: H) -> io::Result<()>
+    pub async fn serve<H, F>(self, handler: H) -> io::Result<()>
     where
-        H: Fn(P::Request) -> P::Reply + Send + Sync + 'static,
+        H: Fn(P::Request) -> F + Send + Sync + 'static,
+        F: Future<Output = P::Reply> + Send + 'static,
     {
         let handler = Arc::new(handler);
         let mut workers = JoinSet::new();
         for pipe in self.pipes {
-            workers.spawn(answer_one_caller_after_another::<P, H>(
+            workers.spawn(answer_one_caller_after_another::<P, H, F>(
                 pipe,
                 Arc::clone(&handler),
             ));
@@ -78,14 +79,15 @@ impl<P: Program + 'static> Listener<P> {
     }
 }
 
-async fn answer_one_caller_after_another<P, H>(mut pipe: NamedPipeServer, handler: Arc<H>)
+async fn answer_one_caller_after_another<P, H, F>(mut pipe: NamedPipeServer, handler: Arc<H>)
 where
     P: Program,
-    H: Fn(P::Request) -> P::Reply,
+    H: Fn(P::Request) -> F,
+    F: Future<Output = P::Reply>,
 {
     loop {
         if pipe.connect().await.is_ok() {
-            let _ = timeout(TIME_TO_TALK, answer::<P, H>(&mut pipe, handler.as_ref())).await;
+            let _ = timeout(TIME_TO_TALK, answer::<P, H, F>(&mut pipe, handler.as_ref())).await;
         } else {
             sleep(PAUSE_AFTER_FAILURE).await;
         }
@@ -93,14 +95,15 @@ where
     }
 }
 
-async fn answer<P, H>(pipe: &mut NamedPipeServer, handler: &H) -> io::Result<()>
+async fn answer<P, H, F>(pipe: &mut NamedPipeServer, handler: &H) -> io::Result<()>
 where
     P: Program,
-    H: Fn(P::Request) -> P::Reply,
+    H: Fn(P::Request) -> F,
+    F: Future<Output = P::Reply>,
 {
     let mut pipe = BufReader::new(pipe);
     let request = receive(&mut pipe).await?;
-    send(&mut pipe, &handler(request)).await?;
+    send(&mut pipe, &handler(request).await).await?;
     let _ = pipe.read(&mut [0]).await;
     Ok(())
 }

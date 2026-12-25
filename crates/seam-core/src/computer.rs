@@ -1,6 +1,5 @@
 use std::{fmt, str::FromStr};
 
-use aws_lc_rs::digest::{SHA256, digest};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -22,7 +21,7 @@ impl ComputerName {
         self.0.to_lowercase() == other.to_lowercase()
     }
 
-    pub(crate) fn as_str(&self) -> &str {
+    pub fn as_str(&self) -> &str {
         &self.0
     }
 }
@@ -69,9 +68,7 @@ pub struct ComputerId([u8; ID_BYTES]);
 pub struct InvalidId;
 
 impl ComputerId {
-    pub(crate) fn of_public_key(key: &[u8]) -> Self {
-        let mut id = [0; ID_BYTES];
-        id.copy_from_slice(digest(&SHA256, key).as_ref());
+    pub const fn from_bytes(id: [u8; ID_BYTES]) -> Self {
         Self(id)
     }
 }

@@ -4,12 +4,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use seam_core::{ComputerId, ComputerName, replace_file};
 use serde::{Deserialize, Serialize};
-
-use crate::{
-    computer::{ComputerId, ComputerName},
-    durable,
-};
 
 const FILE: &str = "paired.json";
 const MOST_ADDRESSES: usize = 8;
@@ -65,7 +61,7 @@ impl TrustedComputers {
     }
 
     fn replace(&mut self, computers: Vec<Trusted>) -> io::Result<()> {
-        durable::replace(&self.file, &serde_json::to_vec_pretty(&computers)?)?;
+        replace_file(&self.file, &serde_json::to_vec_pretty(&computers)?)?;
         self.computers = computers;
         Ok(())
     }

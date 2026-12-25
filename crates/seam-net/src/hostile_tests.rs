@@ -1,5 +1,6 @@
 use std::{net::SocketAddr, time::Duration};
 
+use seam_core::PermissionFile;
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
 
@@ -47,6 +48,7 @@ fn computer(folder: &TempDir, name: &str) -> Network {
         folder: folder.path().to_owned(),
         name: name.parse().unwrap(),
         listen: loopback(),
+        permissions: PermissionFile::in_folder(folder.path().to_owned()),
     })
     .unwrap()
 }

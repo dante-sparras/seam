@@ -9,7 +9,7 @@ use tokio::{
 use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY};
 
 use crate::{
-    instance::Endpoint,
+    endpoint::Endpoint,
     message::{Program, receive, send},
     win32::{Account, connect, current_account, owner_of},
 };

@@ -2,9 +2,10 @@
 
 use std::{io::Write, time::Duration};
 
+use seam_core::Instance;
 use seam_ipc::{
-    AskError, BindError, Endpoint, Instance, InvalidInstance, Listener, Service, ServiceReply,
-    ServiceRequest, Status, ask, current_account,
+    AskError, BindError, Endpoint, Listener, Service, ServiceReply, ServiceRequest, Status, ask,
+    current_account,
 };
 
 fn instance(test: &str) -> Instance {
@@ -20,7 +21,7 @@ fn status() -> Status {
 
 fn start(endpoint: &Endpoint<Service>) {
     let listener = Listener::bind(endpoint).unwrap();
-    tokio::spawn(listener.serve(|_| ServiceReply::Status(status())));
+    tokio::spawn(listener.serve(|_| std::future::ready(ServiceReply::Status(status()))));
 }
 
 fn pipe_path(instance: &Instance) -> String {
@@ -92,14 +93,6 @@ async fn many_callers_at_once_are_all_answered() {
     for caller in callers {
         assert!(caller.await.unwrap());
     }
-}
-
-#[test]
-fn an_instance_name_cannot_reach_outside_its_own_folder_or_pipe() {
-    for name in ["", "..", r"a\b", "a/b", "a.b", "A", "a b", &"a".repeat(33)] {
-        assert_eq!(name.parse::<Instance>(), Err(InvalidInstance), "{name:?}");
-    }
-    assert_eq!("test-2".parse::<Instance>().unwrap().to_string(), "test-2");
 }
 
 #[tokio::test]

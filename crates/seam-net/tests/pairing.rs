@@ -2,7 +2,8 @@
 
 use std::{net::SocketAddr, time::Duration};
 
-use seam_net::{Network, PairingState, Settings};
+use seam_core::{Permission, PermissionFile};
+use seam_net::{Network, PairingState, RemoteError, RemoteReply, RemoteRequest, Settings};
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
 
@@ -113,7 +114,12 @@ fn settings(folder: &TempDir, name: &str, address: &str) -> Settings {
         folder: folder.path().to_owned(),
         name: name.parse().unwrap(),
         listen: address.parse().unwrap(),
+        permissions: permissions(folder),
     }
+}
+
+fn permissions(folder: &TempDir) -> PermissionFile {
+    PermissionFile::in_folder(folder.path().to_owned())
 }
 
 async fn until<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
@@ -331,4 +337,68 @@ async fn an_answer_about_an_older_code_counts_for_nothing() {
     ));
     assert_eq!(desktop.connected(), []);
     assert_eq!(laptop.connected(), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paired_computer_may_do_only_what_the_other_allows_right_now() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+    let desktop_id = laptop.network.computers()[0].id;
+    let laptop_id = desktop.network.computers()[0].id;
+    let on_the_laptop = permissions(&laptop.folder);
+    let ask = async |permission| {
+        let request = RemoteRequest::Check { permission };
+        desktop.network.ask(laptop_id, &request).await
+    };
+
+    assert_eq!(ask(Permission::See).await, Err(RemoteError::Refused));
+    on_the_laptop
+        .change(desktop_id, &[Permission::See], &[])
+        .unwrap();
+    assert_eq!(ask(Permission::See).await, Ok(RemoteReply::Allowed));
+    assert_eq!(ask(Permission::Control).await, Err(RemoteError::Refused));
+    on_the_laptop
+        .change(desktop_id, &[], &[Permission::See])
+        .unwrap();
+    assert_eq!(ask(Permission::See).await, Err(RemoteError::Refused));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn being_allowed_does_not_work_the_other_way_around() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+    let desktop_id = laptop.network.computers()[0].id;
+    permissions(&laptop.folder)
+        .change(desktop_id, &[Permission::See], &[])
+        .unwrap();
+
+    let request = RemoteRequest::Check {
+        permission: Permission::See,
+    };
+
+    assert_eq!(
+        laptop.network.ask(desktop_id, &request).await,
+        Err(RemoteError::Refused)
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_is_gone_is_not_connected() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+    let laptop_id = desktop.network.computers()[0].id;
+    drop(laptop);
+    until("the end of the link", || {
+        (desktop.connected() == [("laptop".to_owned(), false)]).then_some(())
+    })
+    .await;
+
+    let request = RemoteRequest::Check {
+        permission: Permission::See,
+    };
+
+    assert_eq!(
+        desktop.network.ask(laptop_id, &request).await,
+        Err(RemoteError::NotConnected)
+    );
 }

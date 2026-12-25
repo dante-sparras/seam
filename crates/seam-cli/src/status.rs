@@ -1,8 +1,9 @@
 use std::fmt;
 
+use seam_core::Instance;
 use seam_ipc::{
-    Answer, AppReply, AppRequest, AskError, Endpoint, Instance, ServiceReply, ServiceRequest,
-    Status, ask, current_account,
+    Answer, AppReply, AppRequest, AskError, Endpoint, ServiceReply, ServiceRequest, Status, ask,
+    current_account,
 };
 use serde::Serialize;
 

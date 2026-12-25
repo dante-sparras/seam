@@ -626,6 +626,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "seam-core",
  "seam-ipc",
  "seam-net",
  "tokio",
@@ -637,16 +638,30 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "seam-core",
  "seam-ipc",
  "serde",
  "serde_json",
  "tokio",
+ "windows",
+]
+
+[[package]]
+name = "seam-core"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror",
+ "windows",
 ]
 
 [[package]]
 name = "seam-ipc"
 version = "0.1.0"
 dependencies = [
+ "seam-core",
  "serde",
  "serde_json",
  "thiserror",
@@ -662,6 +677,7 @@ dependencies = [
  "mdns-sd",
  "quinn",
  "rustls",
+ "seam-core",
  "serde",
  "serde_json",
  "socket2",
@@ -676,6 +692,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "clap",
+ "seam-core",
  "seam-ipc",
  "tokio",
  "windows",

@@ -24,9 +24,10 @@ use rustls::{
     },
     version::TLS13,
 };
+use seam_core::ComputerId;
 use socket2::{Domain, Protocol, Socket, Type};
 
-use crate::{computer::ComputerId, identity::Identity};
+use crate::identity::{Identity, id_of};
 
 const SILENCE_THAT_MEANS_GONE: Duration = Duration::from_secs(9);
 const SIGN_OF_LIFE: Duration = Duration::from_secs(3);
@@ -110,7 +111,7 @@ pub fn prove(connection: Connection) -> io::Result<Proven> {
         .and_then(|keys| keys.downcast::<Vec<CertificateDer<'static>>>().ok())
         .ok_or_else(missing)?;
     let key = keys.first().ok_or_else(missing)?;
-    let id = ComputerId::of_public_key(key);
+    let id = id_of(key);
     let protocol = connection
         .handshake_data()
         .and_then(|data| data.downcast::<HandshakeData>().ok())

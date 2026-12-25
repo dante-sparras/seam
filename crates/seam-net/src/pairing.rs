@@ -7,10 +7,9 @@ use aws_lc_rs::{
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite};
 
-use crate::{
-    computer::ComputerName,
-    frame::{receive, send},
-};
+use seam_core::ComputerName;
+
+use crate::frame::{receive, send};
 
 const CODES: u64 = 1_000_000;
 

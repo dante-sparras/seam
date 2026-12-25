@@ -2,7 +2,7 @@ use std::{collections::HashMap, io, net::SocketAddr};
 
 use mdns_sd::{ResolvedService, ServiceDaemon, ServiceEvent, ServiceInfo};
 
-use crate::computer::{ComputerId, ComputerName};
+use seam_core::{ComputerId, ComputerName};
 
 const SERVICE: &str = "_seam._udp.local.";
 const ID: &str = "id";

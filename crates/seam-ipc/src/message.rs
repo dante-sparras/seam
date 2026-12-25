@@ -1,5 +1,6 @@
 use std::io;
 
+use seam_core::{ComputerId, ComputerName, Permission, Permissions};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -32,9 +33,18 @@ pub enum AppRequest {
     Status,
     Computers,
     WaitToPair,
-    PairWith { computer: String },
+    PairWith {
+        computer: String,
+    },
     Pairing,
-    AnswerPairing { code: String, codes_match: bool },
+    AnswerPairing {
+        code: String,
+        codes_match: bool,
+    },
+    Check {
+        computer: ComputerId,
+        permission: Permission,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -43,6 +53,7 @@ pub enum AppReply {
     Status(Status),
     Computers(Vec<Computer>),
     Pairing(Pairing),
+    Check(Check),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -59,9 +70,19 @@ pub enum ServiceReply {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Computer {
-    pub id: String,
-    pub name: String,
+    pub id: ComputerId,
+    pub name: ComputerName,
     pub connected: bool,
+    pub may: Permissions,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Check {
+    Allowed,
+    Refused { this_computer: ComputerName },
+    NotConnected,
+    NoAnswer,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

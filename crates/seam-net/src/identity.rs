@@ -1,13 +1,16 @@
 use std::{fs, io, path::Path, sync::Arc};
 
-use aws_lc_rs::{rand::SystemRandom, signature::Ed25519KeyPair};
+use aws_lc_rs::{
+    digest::{SHA256, digest},
+    rand::SystemRandom,
+    signature::Ed25519KeyPair,
+};
 use rustls::{
     crypto::aws_lc_rs::sign::any_eddsa_type,
     pki_types::{CertificateDer, PrivatePkcs8KeyDer},
     sign::CertifiedKey,
 };
-
-use crate::{computer::ComputerId, durable};
+use seam_core::{ComputerId, replace_file};
 
 const FILE: &str = "identity.key";
 
@@ -23,7 +26,7 @@ impl Identity {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let created = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
                     .map_err(|_| io::Error::other("cannot create a key"))?;
-                durable::replace(&file, created.as_ref())?;
+                replace_file(&file, created.as_ref())?;
                 created.as_ref().to_vec()
             }
             found => found?,
@@ -34,8 +37,14 @@ impl Identity {
             .ok_or_else(|| io::Error::other("the key has no public half"))?
             .to_vec();
         Ok(Self {
-            id: ComputerId::of_public_key(&public),
+            id: id_of(&public),
             key: Arc::new(CertifiedKey::new(vec![CertificateDer::from(public)], key)),
         })
     }
+}
+
+pub fn id_of(public_key: &[u8]) -> ComputerId {
+    let mut id = [0; 32];
+    id.copy_from_slice(digest(&SHA256, public_key).as_ref());
+    ComputerId::from_bytes(id)
 }
