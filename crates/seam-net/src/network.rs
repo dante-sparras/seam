@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::{
     io::{Join, join},
-    sync::Notify,
+    sync::{Notify, Semaphore},
     task::JoinSet,
     time::{Instant, sleep, timeout},
 };
@@ -27,7 +27,7 @@ use crate::{
     attempt::{Attempt, PairingError, PairingState, TIME_TO_PAIR},
     callers::Callers,
     discovery::{Discovery, Nearby, Sighting},
-    frame::{receive, receive_payload, send, send_payload},
+    frame::{fits, receive, receive_payload, send, send_payload},
     identity::Identity,
     links::{Link, Links, Run},
     pairing::{ChannelBinding, Meeting, propose, respond},
@@ -44,6 +44,10 @@ const TIME_TO_CONNECT: Duration = Duration::from_secs(3);
 const TIME_TO_GREET: Duration = Duration::from_secs(5);
 const TIME_TO_FIND: Duration = Duration::from_secs(4);
 const TIME_TO_SAY_GOODBYE: Duration = Duration::from_secs(2);
+const TIME_TO_STATE_A_REQUEST: Duration = Duration::from_secs(5);
+const TIME_ON_THE_WAY: Duration = Duration::from_secs(1);
+const TIME_TO_TRANSFER: Duration = Duration::from_secs(120);
+const REQUESTS_AT_ONCE_FROM_ONE_COMPUTER: usize = 4;
 const PAUSE_BETWEEN_DIALS: Duration = Duration::from_secs(2);
 const SHORTEST_PAUSE: Duration = Duration::from_millis(200);
 
@@ -99,6 +103,7 @@ struct State {
     links: Links,
     nearby: HashMap<ComputerId, Nearby>,
     attempt: Attempt,
+    places: HashMap<ComputerId, Arc<Semaphore>>,
 }
 
 struct Shared {
@@ -149,6 +154,7 @@ impl Network {
                 links: Links::default(),
                 nearby: HashMap::new(),
                 attempt: Attempt::none(),
+                places: HashMap::new(),
             }),
             dial_now: Notify::new(),
             pairing_replaced: Notify::new(),
@@ -198,29 +204,31 @@ impl Network {
         let exchange = async {
             let (mut send_half, mut recv) = connection.open_bi().await?;
             send(&mut send_half, request).await?;
-            let outcome = receive(&mut recv).await?;
-            let payload = match outcome {
-                Outcome::Reply(_) => receive_payload(&mut recv).await?,
-                _ => Vec::new(),
-            };
-            io::Result::Ok((outcome, payload))
+            io::Result::Ok((receive(&mut recv).await?, recv))
         };
-        match timeout(request.time_to_answer(), exchange).await {
-            Ok(Ok((Outcome::Reply(reply), payload))) => Ok(RemoteAnswer { reply, payload }),
-            Ok(Ok((
-                Outcome::Refused {
-                    permission,
-                    known_as,
-                },
-                _,
-            ))) => Err(Obstacle::Refused {
+        let time_to_answer = request.time_to_answer() + TIME_ON_THE_WAY;
+        let Ok(Ok((outcome, mut recv))) = timeout(time_to_answer, exchange).await else {
+            return Err(Obstacle::NoAnswer);
+        };
+        match outcome {
+            Outcome::Reply(reply) => {
+                match timeout(TIME_TO_TRANSFER, receive_payload(&mut recv)).await {
+                    Ok(Ok(payload)) => Ok(RemoteAnswer { reply, payload }),
+                    _ => Err(Obstacle::Failed {
+                        reason: "the connection broke off or was too slow".to_owned(),
+                    }),
+                }
+            }
+            Outcome::Refused {
+                permission,
+                known_as,
+            } => Err(Obstacle::Refused {
                 permission,
                 known_as,
             }),
-            Ok(Ok((Outcome::Failed { reason }, _))) => Err(Obstacle::Failed {
+            Outcome::Failed { reason } => Err(Obstacle::Failed {
                 reason: reason.replace(char::is_control, " "),
             }),
-            _ => Err(Obstacle::NoAnswer),
         }
     }
 
@@ -605,41 +613,53 @@ impl Shared {
         mut send_half: SendStream,
         mut recv: RecvStream,
     ) -> io::Result<()> {
-        let request: RemoteRequest = timeout(TIME_TO_GREET, receive(&mut recv)).await??;
-        let time_to_answer = request.time_to_answer();
+        let request = timeout(TIME_TO_STATE_A_REQUEST, receive(&mut recv)).await??;
+        let place = Arc::clone(
+            self.state()
+                .places
+                .entry(from)
+                .or_insert_with(|| Arc::new(Semaphore::new(REQUESTS_AT_ONCE_FROM_ONE_COMPUTER))),
+        );
+        let (outcome, payload) = match place.try_acquire() {
+            Ok(_place) => self.outcome_of(from, request).await,
+            Err(_) => failed("too many requests at once"),
+        };
         let answer = async {
-            let (outcome, payload) = self.outcome_of(from, request).await;
             send(&mut send_half, &outcome).await?;
             if matches!(outcome, Outcome::Reply(_)) {
                 send_payload(&mut send_half, &payload).await?;
             }
             Ok(())
         };
-        timeout(time_to_answer, answer).await?
+        timeout(TIME_TO_TRANSFER, answer).await?
     }
 
     async fn outcome_of(&self, from: ComputerId, request: RemoteRequest) -> (Outcome, Vec<u8>) {
         let permission = request.needs();
-        let known_as = self.state().trusted.name_of(from).cloned();
-        let without_payload = |outcome| (outcome, Vec::new());
-        let Some(known_as) = known_as else {
-            return without_payload(Outcome::Failed {
-                reason: "the computers are not paired any more".to_owned(),
-            });
+        let Some(known_as) = self.state().trusted.name_of(from).cloned() else {
+            return failed("the computers are not paired any more");
         };
         if !self.may(from, permission) {
-            return without_payload(Outcome::Refused {
+            let refusal = Outcome::Refused {
                 permission,
                 known_as,
-            });
+            };
+            return (refusal, Vec::new());
         }
-        let answer = match request {
-            RemoteRequest::Check { .. } => Ok(RemoteReply::Allowed.into()),
-            RemoteRequest::Screenshot { .. } => self.this_computer.answer(request).await,
+        let time_to_answer = request.time_to_answer();
+        let answering = match request {
+            RemoteRequest::Check { .. } => {
+                return (Outcome::Reply(RemoteReply::Allowed), Vec::new());
+            }
+            RemoteRequest::Screenshot { monitor } => self.this_computer.take_screenshot(monitor),
         };
-        match answer {
-            Ok(RemoteAnswer { reply, payload }) => (Outcome::Reply(reply), payload),
-            Err(reason) => without_payload(Outcome::Failed { reason }),
+        match timeout(time_to_answer, answering).await {
+            Ok(Ok(RemoteAnswer { reply, payload })) if fits(&payload) => {
+                (Outcome::Reply(reply), payload)
+            }
+            Ok(Ok(_)) => failed("the picture is too large to send"),
+            Ok(Err(reason)) => failed(&reason),
+            Err(_) => failed("it took too long"),
         }
     }
 
@@ -667,6 +687,11 @@ impl Shared {
             }
         }
     }
+}
+
+fn failed(reason: &str) -> (Outcome, Vec<u8>) {
+    let reason = reason.to_owned();
+    (Outcome::Failed { reason }, Vec::new())
 }
 
 fn random_run() -> io::Result<Run> {

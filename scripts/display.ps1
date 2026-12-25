@@ -32,10 +32,8 @@ namespace Seam
         [DllImport("user32")] static extern int QueryDisplayConfig(uint flags, ref uint pathCount, byte[] paths, ref uint modeCount, byte[] modes, IntPtr topology);
         [DllImport("user32")] static extern int DisplayConfigSetDeviceInfo(ref Scale scale);
         [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
-        [DllImport("user32")] static extern uint GetDpiForSystem();
         [DllImport("user32")] static extern IntPtr MonitorFromPoint(Point point, uint flags);
         [DllImport("shcore")] static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint x, out uint y);
-        [DllImport("user32")] static extern int GetSystemMetrics(int index);
         [DllImport("user32")] static extern IntPtr WindowFromPoint(Point point);
 
         const uint OnlyActivePaths = 2;

@@ -2,13 +2,15 @@ use std::process::ExitCode;
 
 use anyhow::bail;
 use clap::Args;
-use seam_core::{
-    Change, ComputerName, Instance, Obstacle, Permission, Permissions, UnknownPermission,
-};
+use seam_core::{Change, ComputerName, Instance, Permission, Permissions, UnknownPermission};
 use seam_ipc::Computer;
 use serde::Serialize;
 
-use crate::{app::RunningApp, elevation};
+use crate::{
+    app::RunningApp,
+    elevation,
+    obstacle::{deed, explain},
+};
 
 #[derive(Serialize)]
 struct Answer {
@@ -88,30 +90,6 @@ pub async fn check(
     } else {
         ExitCode::FAILURE
     })
-}
-
-pub fn explain(computer: &ComputerName, obstacle: &Obstacle) -> String {
-    match obstacle {
-        Obstacle::NotConnected => format!("{computer} is not connected"),
-        Obstacle::NoAnswer => format!("{computer} did not answer"),
-        Obstacle::Failed { reason } => format!("{computer} could not do it: {reason}"),
-        Obstacle::Refused {
-            permission,
-            known_as,
-        } => format!(
-            "{computer} does not let this computer {}. To allow it, run this on {computer}: \
-             seam allow \"{known_as}\" {permission}",
-            deed(*permission)
-        ),
-    }
-}
-
-fn deed(permission: Permission) -> &'static str {
-    match permission {
-        Permission::See => "see it",
-        Permission::Control => "control it",
-        Permission::SecureDesktop => "use its login screen and approval prompts",
-    }
 }
 
 pub fn in_words(permissions: &Permissions) -> String {

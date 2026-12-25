@@ -103,7 +103,10 @@ where
 {
     let mut pipe = BufReader::new(pipe);
     let request = timeout(TIME_TO_TALK, receive(&mut pipe)).await??;
-    let answered = handler(request).await;
+    let answered = tokio::select! {
+        answered = handler(request) => answered,
+        _ = pipe.read_u8() => return Err(io::ErrorKind::BrokenPipe.into()),
+    };
     timeout(TIME_TO_TALK, async {
         send_answered(&mut pipe, &answered).await?;
         let _ = pipe.read(&mut [0]).await;

@@ -21,7 +21,7 @@ impl RemoteRequest {
     pub(crate) fn time_to_answer(&self) -> Duration {
         match self {
             Self::Check { .. } => Duration::from_secs(2),
-            Self::Screenshot { .. } => Duration::from_secs(20),
+            Self::Screenshot { .. } => Duration::from_secs(15),
         }
     }
 }
@@ -52,5 +52,5 @@ pub type Answering = Pin<Box<dyn Future<Output = Result<RemoteAnswer, String>> +
 
 pub trait ThisComputer: Send + Sync + 'static {
     fn permissions_of(&self, other: ComputerId) -> Permissions;
-    fn answer(&self, request: RemoteRequest) -> Answering;
+    fn take_screenshot(&self, monitor: Option<u32>) -> Answering;
 }

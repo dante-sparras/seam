@@ -31,11 +31,11 @@ impl ThisComputer for Pretend {
         self.0.lock().unwrap().clone()
     }
 
-    fn answer(&self, request: RemoteRequest) -> Answering {
+    fn take_screenshot(&self, monitor: Option<u32>) -> Answering {
         Box::pin(async move {
-            match request {
-                RemoteRequest::Screenshot { monitor: None } => Ok(picture()),
-                _ => Err("there is no\u{1b}[31m such monitor".to_owned()),
+            match monitor {
+                None => Ok(picture()),
+                Some(_) => Err("there is no\u{1b}[31m such monitor".to_owned()),
             }
         })
     }
@@ -44,6 +44,8 @@ impl ThisComputer for Pretend {
 fn picture() -> RemoteAnswer {
     let monitor = Monitor {
         number: 1,
+        left: 0,
+        top: 0,
         width: 3840,
         height: 2160,
         is_primary: true,

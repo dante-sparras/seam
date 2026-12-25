@@ -60,6 +60,9 @@ try {
         Assert-MatchesScreen 'at 100%'
         $line = & $seam screenshot --on $laptop --to $picture --instance $desktop
         Assert-Equal "Saved monitor 1 of 1 on $laptop, $(Get-PrimaryMonitorSize) pixels, to $picture" $line 'line for a person'
+        Push-Location $folder
+        try { $null = & $seam screenshot --on $laptop --instance $desktop } finally { Pop-Location }
+        Assert-Equal $true (Test-Path -LiteralPath (Join-Path $folder "$laptop-monitor-1.png")) 'picture saved under its own name'
         $missing = (& $seam screenshot --on $laptop --monitor 9 --to $picture --instance $desktop 2>&1) -join ' '
         Assert-Equal 1 $LASTEXITCODE 'exit code for a monitor that is not there'
         Assert-Equal $true ($missing -match 'there is no monitor 9, only 1 to 1') 'missing monitor being named'

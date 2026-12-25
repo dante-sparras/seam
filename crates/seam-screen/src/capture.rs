@@ -5,7 +5,7 @@ use std::ffi::c_void;
 use seam_core::Monitor;
 use windows::{
     Win32::{
-        Foundation::{LPARAM, RECT},
+        Foundation::{E_FAIL, LPARAM, RECT},
         Graphics::Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
             DIB_RGB_COLORS, DeleteDC, DeleteObject, EnumDisplayMonitors, GdiFlush, GetDC,
@@ -25,36 +25,12 @@ use windows::{
     core::BOOL,
 };
 
-use crate::{Picture, ScreenError, encode::png_from_bgrx};
-
 const BYTES_PER_PIXEL: usize = 4;
 
-pub fn take_picture(number: Option<u32>) -> Result<Picture, ScreenError> {
-    let _physical_pixels = PhysicalPixels::on_this_thread();
-    if !is_ordinary_desktop_shown() {
-        return Err(ScreenError::SecureDesktop);
-    }
-    let places = places_of_monitors()?;
-    let wanted = number.unwrap_or(1);
-    let place = places
-        .iter()
-        .find(|place| place.monitor.number == wanted)
-        .ok_or(match places.len() {
-            0 => ScreenError::NoMonitor,
-            count => ScreenError::NoSuchMonitor { wanted, count },
-        })?;
-    let pixels = copy_pixels(place)?;
-    Ok(Picture {
-        monitor: place.monitor,
-        monitors: places.iter().map(|place| place.monitor).collect(),
-        png: png_from_bgrx(place.monitor.width, place.monitor.height, &pixels)?,
-    })
-}
-
-struct PhysicalPixels(DPI_AWARENESS_CONTEXT);
+pub struct PhysicalPixels(DPI_AWARENESS_CONTEXT);
 
 impl PhysicalPixels {
-    fn on_this_thread() -> Self {
+    pub fn on_this_thread() -> Self {
         Self(unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) })
     }
 }
@@ -65,7 +41,7 @@ impl Drop for PhysicalPixels {
     }
 }
 
-fn is_ordinary_desktop_shown() -> bool {
+pub fn is_ordinary_desktop_shown() -> bool {
     let shown =
         unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS::default(), false, DESKTOP_READOBJECTS) };
     match shown {
@@ -77,18 +53,12 @@ fn is_ordinary_desktop_shown() -> bool {
     }
 }
 
-struct Place {
-    left: i32,
-    top: i32,
-    monitor: Monitor,
-}
-
-fn places_of_monitors() -> windows::core::Result<Vec<Place>> {
+pub fn unnumbered_monitors() -> windows::core::Result<Vec<Monitor>> {
     let mut handles: Vec<HMONITOR> = Vec::new();
     let found = LPARAM(&raw mut handles as isize);
     unsafe { EnumDisplayMonitors(None, None, Some(remember_monitor), found) }.ok()?;
 
-    let mut places = Vec::new();
+    let mut monitors = Vec::new();
     for handle in handles {
         let mut info = MONITORINFO {
             cbSize: size_of::<MONITORINFO>() as u32,
@@ -101,22 +71,16 @@ fn places_of_monitors() -> windows::core::Result<Vec<Place>> {
             right,
             bottom,
         } = info.rcMonitor;
-        places.push(Place {
+        monitors.push(Monitor {
+            number: 0,
             left,
             top,
-            monitor: Monitor {
-                number: 0,
-                width: left.abs_diff(right),
-                height: top.abs_diff(bottom),
-                is_primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
-            },
+            width: left.abs_diff(right),
+            height: top.abs_diff(bottom),
+            is_primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
         });
     }
-    places.sort_by_key(|place| (!place.monitor.is_primary, place.left, place.top));
-    for (number, place) in (1..).zip(&mut places) {
-        place.monitor.number = number;
-    }
-    Ok(places)
+    Ok(monitors)
 }
 
 unsafe extern "system" fn remember_monitor(
@@ -154,8 +118,8 @@ impl Drop for Bitmap {
     }
 }
 
-fn copy_pixels(place: &Place) -> windows::core::Result<Vec<u8>> {
-    let Monitor { width, height, .. } = place.monitor;
+pub fn copy_pixels(monitor: &Monitor) -> windows::core::Result<Vec<u8>> {
+    let Monitor { width, height, .. } = *monitor;
     let from_the_top_down = -(height as i32);
     let format = BITMAPINFO {
         bmiHeader: BITMAPINFOHEADER {
@@ -184,6 +148,9 @@ fn copy_pixels(place: &Place) -> windows::core::Result<Vec<u8>> {
     }?);
     let memory = MemoryContext(unsafe { CreateCompatibleDC(Some(screen.0)) });
     let before = unsafe { SelectObject(memory.0, bitmap.0.into()) };
+    if before.is_invalid() {
+        return Err(E_FAIL.into());
+    }
     let copied = unsafe {
         BitBlt(
             memory.0,
@@ -192,8 +159,8 @@ fn copy_pixels(place: &Place) -> windows::core::Result<Vec<u8>> {
             width as i32,
             height as i32,
             Some(screen.0),
-            place.left,
-            place.top,
+            monitor.left,
+            monitor.top,
             SRCCOPY,
         )
     };

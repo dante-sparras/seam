@@ -1,12 +1,12 @@
-use std::{fs, path::PathBuf};
+use std::{io::Cursor, path::PathBuf};
 
 use anyhow::{Context, bail};
 use clap::Args;
-use seam_core::{ComputerName, Instance, Screenshot};
+use seam_core::{ComputerName, Instance, Monitor, Screenshot, replace_file};
 use seam_ipc::Computer;
 use serde::Serialize;
 
-use crate::{app::RunningApp, permissions::explain};
+use crate::{app::RunningApp, obstacle::explain};
 
 #[derive(Args)]
 pub struct Wanted {
@@ -15,9 +15,10 @@ pub struct Wanted {
     #[arg(
         long,
         value_name = "FILE",
-        help = "Where to save the picture, as a PNG"
+        help = "Where to save the picture, as a PNG. Without it, a file in this folder named after \
+                the computer and the monitor"
     )]
-    to: PathBuf,
+    to: Option<PathBuf>,
     #[arg(long, help = "The number of the monitor. Without it, the primary one")]
     monitor: Option<u32>,
     #[arg(long, help = "Print JSON")]
@@ -39,8 +40,15 @@ pub async fn save(instance: &Instance, wanted: &Wanted) -> anyhow::Result<()> {
         Ok(taken) => taken,
         Err(obstacle) => bail!(explain(&name, &obstacle)),
     };
-    let file = std::path::absolute(&wanted.to)?;
-    fs::write(&file, png).with_context(|| format!("cannot save {}", file.display()))?;
+    if !shows(&png, screenshot.monitor) {
+        bail!("{name} sent something other than a picture of that monitor, so nothing was saved");
+    }
+    let file = match &wanted.to {
+        Some(file) => file.clone(),
+        None => format!("{name}-monitor-{}.png", screenshot.monitor.number).into(),
+    };
+    let file = std::path::absolute(file)?;
+    replace_file(&file, &png).with_context(|| format!("cannot save {}", file.display()))?;
 
     if wanted.json {
         let saved = Saved {
@@ -61,4 +69,12 @@ pub async fn save(instance: &Instance, wanted: &Wanted) -> anyhow::Result<()> {
         );
     }
     Ok(())
+}
+
+fn shows(png: &[u8], monitor: Monitor) -> bool {
+    png::Decoder::new(Cursor::new(png))
+        .read_info()
+        .is_ok_and(|reader| {
+            (reader.info().width, reader.info().height) == (monitor.width, monitor.height)
+        })
 }

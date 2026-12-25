@@ -1,28 +1,46 @@
-use std::{net::SocketAddr, time::Duration};
+use std::{
+    net::SocketAddr,
+    sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::Duration,
+};
 
-use seam_core::{ComputerId, Permissions};
+use seam_core::{ComputerId, Permission, Permissions};
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
 
 use crate::{
     Answering, Network, PairingState, RemoteRequest, Settings, ThisComputer,
     discovery::Nearby,
-    frame::send,
+    frame::{receive, send},
     identity::Identity,
     secure::{Proven, Purpose, SecureEndpoint},
 };
 
+const A_MOMENT: Duration = Duration::from_millis(50);
 const QUICKLY: Duration = Duration::from_secs(4);
 
-struct AllowsNothing;
+#[derive(Clone, Default)]
+struct Slow {
+    working: Arc<AtomicUsize>,
+    most: Arc<AtomicUsize>,
+}
 
-impl ThisComputer for AllowsNothing {
+impl ThisComputer for Slow {
     fn permissions_of(&self, _: ComputerId) -> Permissions {
-        Permissions::new()
+        Permissions::from([Permission::See])
     }
 
-    fn answer(&self, _: RemoteRequest) -> Answering {
-        Box::pin(async { Err("nothing is allowed here".to_owned()) })
+    fn take_screenshot(&self, _: Option<u32>) -> Answering {
+        let Self { working, most } = self.clone();
+        Box::pin(async move {
+            most.fetch_max(working.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
+            sleep(Duration::from_secs(1)).await;
+            working.fetch_sub(1, Ordering::SeqCst);
+            Err("done".to_owned())
+        })
     }
 }
 
@@ -56,11 +74,15 @@ fn loopback() -> SocketAddr {
 }
 
 fn computer(folder: &TempDir, name: &str) -> Network {
+    slow_computer(folder, name, Slow::default())
+}
+
+fn slow_computer(folder: &TempDir, name: &str, slow: Slow) -> Network {
     Network::start(Settings {
         folder: folder.path().to_owned(),
         name: name.parse().unwrap(),
         listen: loopback(),
-        this_computer: Box::new(AllowsNothing),
+        this_computer: Box::new(slow),
     })
     .unwrap()
 }
@@ -158,4 +180,50 @@ async fn a_faster_impostor_does_not_keep_paired_computers_apart() {
     });
 
     until("a new link", Duration::from_secs(15), || up(&desktop)).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paired_computer_cannot_pile_up_links_or_work() {
+    let folders = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+    let slow = Slow::default();
+    let desktop = computer(&folders[0], "desktop");
+    let laptop = slow_computer(&folders[1], "laptop", slow.clone());
+    let address = laptop.address().unwrap();
+    laptop.wait_to_pair();
+    desktop.pair_with(&address.to_string());
+    let code = show_codes(&desktop, &laptop).await;
+    desktop.answer_pairing(&code, true);
+    laptop.answer_pairing(&code, true);
+    until("a link", QUICKLY, || {
+        laptop.computers().iter().any(|other| other.connected)
+    })
+    .await;
+    drop(desktop);
+
+    let identity = Identity::load_or_create(folders[0].path()).unwrap();
+    let secure = SecureEndpoint::listen(loopback(), &identity).unwrap();
+    let mut links = Vec::new();
+    for run in 0..20_u64 {
+        let link = secure.dial(address, Purpose::Paired).await.unwrap();
+        let (mut sender, mut receiver) = link.connection.open_bi().await.unwrap();
+        let greeting = serde_json::json!({ "run": run });
+        send(&mut sender, &greeting).await.unwrap();
+        let _: serde_json::Value = receive(&mut receiver).await.unwrap();
+        for _ in 0..4 {
+            if let Ok(Ok((mut sender, receiver))) =
+                tokio::time::timeout(A_MOMENT, link.connection.open_bi()).await
+            {
+                let request = RemoteRequest::Screenshot { monitor: None };
+                let _ = send(&mut sender, &request).await;
+                std::mem::forget((sender, receiver));
+            }
+        }
+        links.push(link);
+    }
+    sleep(Duration::from_millis(500)).await;
+
+    let is_open = |link: &&Proven| link.connection.close_reason().is_none();
+    assert!(links.iter().filter(is_open).count() <= 2);
+    assert!(slow.most.load(Ordering::SeqCst) <= 4);
+    assert!(slow.most.load(Ordering::SeqCst) > 0);
 }

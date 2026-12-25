@@ -20,6 +20,10 @@ _Avoid_: Linking, registration
 The one encrypted connection that two paired **Computers** keep open.
 _Avoid_: Session, channel, tunnel
 
+**Monitor**:
+One display of a **Computer**, known by a number that starts at 1 for the primary one.
+_Avoid_: Screen, display
+
 **Layout**:
 The arrangement that says which **Computer** lies past each edge of another.
 _Avoid_: Grid, map, topology

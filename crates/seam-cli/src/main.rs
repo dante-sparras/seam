@@ -1,6 +1,7 @@
 mod app;
 mod computers;
 mod elevation;
+mod obstacle;
 mod pair;
 mod permissions;
 mod screenshot;

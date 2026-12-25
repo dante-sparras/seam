@@ -7,13 +7,13 @@ A person or an agent saves a picture of a paired computer's screen, and can use 
 
 ## Sub-features
 
-- `seam screenshot --on <computer> --to <file>` saves the primary monitor as a PNG, and says which monitor it is and its size.
-- `--monitor <number>` picks another monitor. The answer to `--json` lists them all.
+- `seam screenshot --on <computer>` saves the primary monitor as a PNG in the current folder, and says which monitor it is and its size. `--to <file>` saves it elsewhere, and replaces a file that is there.
+- `--monitor <number>` picks another monitor. The answer to `--json` lists them all, with their size and place.
 - It needs the `see` permission on the other computer.
 
 ## How to get to it (user POV)
 
-Pair two computers and allow `see` on the one to look at. On the other, run `seam screenshot --on <the first> --to shot.png`.
+Pair two computers and allow `see` on the one to look at. On the other, run `seam screenshot --on <the first>`.
 
 ## Driving it with PowerShell
 
@@ -24,6 +24,7 @@ As a normal user the driver stops after the refusal, because allowing needs an a
 ## Gotchas
 
 - The pointer is not in the picture.
+- Monitor numbers change when monitors are plugged in or the primary one changes. Compare `left` and `top` to notice.
 - Protected video shows as black.
 - The lock screen, the login screen and administrator prompts give an error, not a picture.
 - A driver that changes the display belongs in CI only.

@@ -1,6 +1,8 @@
 use std::{io, time::Duration};
 
-use seam_core::{ComputerId, ComputerName, Obstacle, Permission, Permissions, Screenshot};
+use seam_core::{
+    ComputerId, ComputerName, LONGEST_REQUEST, Obstacle, Permission, Permissions, Screenshot,
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -24,7 +26,7 @@ impl Program for App {
 
     fn time_to_answer(request: &AppRequest) -> Duration {
         match request {
-            AppRequest::Screenshot { .. } => Duration::from_secs(25),
+            AppRequest::Screenshot { .. } => LONGEST_REQUEST,
             _ => Duration::from_secs(3),
         }
     }
