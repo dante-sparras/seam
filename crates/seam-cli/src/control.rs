@@ -12,14 +12,13 @@ use serde::Serialize;
 use crate::{app::RunningApp, obstacle::explain};
 
 #[derive(Args)]
-pub struct Where {
+pub struct Request {
     #[arg(long, value_name = "COMPUTER", help = "The paired computer")]
     on: String,
     #[arg(
         long,
         env = "SEAM_AGENT",
-        default_value = "agent",
-        help = "The name shown at the agent's cursor"
+        help = "Your own name, shown at your cursor. Two agents with one name disturb each other"
     )]
     agent: AgentName,
     #[arg(long, help = "Print JSON")]
@@ -29,7 +28,7 @@ pub struct Where {
 #[derive(Args)]
 pub struct ElementsOf {
     #[command(flatten)]
-    place: Where,
+    request: Request,
     #[arg(long, help = "The window's id, from `seam windows`")]
     window: WindowId,
     #[arg(
@@ -44,7 +43,7 @@ pub struct ElementsOf {
 #[group(id = "spot", required = true, multiple = false, args = ["element", "at"])]
 pub struct Click {
     #[command(flatten)]
-    place: Where,
+    request: Request,
     #[arg(long, help = "The element's id, from `seam elements`")]
     element: Option<ElementId>,
     #[arg(
@@ -68,14 +67,20 @@ pub struct Click {
 }
 
 #[derive(Args)]
-#[group(id = "field", required = true, multiple = false, args = ["element", "window"])]
-pub struct Type {
-    #[command(flatten)]
-    place: Where,
+#[group(required = true, multiple = false)]
+pub struct Target {
     #[arg(long, help = "The element's id, from `seam elements`")]
     element: Option<ElementId>,
-    #[arg(long, help = "The window's id. The text goes to its focused element")]
+    #[arg(long, help = "The window's id, from `seam windows`")]
     window: Option<WindowId>,
+}
+
+#[derive(Args)]
+pub struct Type {
+    #[command(flatten)]
+    request: Request,
+    #[command(flatten)]
+    target: Target,
     #[arg(help = "The text. Without it, the text comes from standard input")]
     text: Option<String>,
 }
@@ -83,9 +88,9 @@ pub struct Type {
 #[derive(Args)]
 pub struct Press {
     #[command(flatten)]
-    place: Where,
-    #[arg(long, help = "The window's id, from `seam windows`")]
-    window: WindowId,
+    request: Request,
+    #[command(flatten)]
+    target: Target,
     #[arg(help = "One key, such as return, tab, escape, up, pagedown, f5 or a")]
     key: String,
 }
@@ -93,13 +98,23 @@ pub struct Press {
 #[derive(Args)]
 pub struct Scroll {
     #[command(flatten)]
-    place: Where,
-    #[arg(long, help = "The window's id, from `seam windows`")]
-    window: WindowId,
+    request: Request,
+    #[command(flatten)]
+    target: Target,
     #[arg(value_enum)]
     direction: DirectionName,
     #[arg(long, default_value_t = 3, value_parser = clap::value_parser!(u8).range(1..=50))]
     amount: u8,
+}
+
+impl Target {
+    fn field(self) -> anyhow::Result<Field> {
+        match (self.element, self.window) {
+            (Some(element), _) => Ok(Field::Element(element)),
+            (None, Some(window)) => Ok(Field::Window(window)),
+            (None, None) => bail!("say where, with --element or --window"),
+        }
+    }
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -136,9 +151,9 @@ struct Done {
     effect: Effect,
 }
 
-pub async fn windows(instance: &Instance, place: Where) -> anyhow::Result<()> {
-    let json = place.json;
-    let (computer, Seen::Windows(windows)) = look(instance, place, Look::Windows).await? else {
+pub async fn windows(instance: &Instance, request: Request) -> anyhow::Result<()> {
+    let json = request.json;
+    let (computer, Seen::Windows(windows)) = look(instance, request, Look::Windows).await? else {
         bail!("the other computer answered another question");
     };
     if json {
@@ -159,12 +174,12 @@ pub async fn windows(instance: &Instance, place: Where) -> anyhow::Result<()> {
 
 pub async fn elements(instance: &Instance, wanted: ElementsOf) -> anyhow::Result<()> {
     let ElementsOf {
-        place,
+        request,
         window,
         find,
     } = wanted;
-    let json = place.json;
-    let seen = look(instance, place, Look::Elements { window, find }).await?;
+    let json = request.json;
+    let seen = look(instance, request, Look::Elements { window, find }).await?;
     let (computer, Seen::Elements { tree, is_complete }) = seen else {
         bail!("the other computer answered another question");
     };
@@ -205,15 +220,11 @@ pub async fn click(instance: &Instance, click: Click) -> anyhow::Result<()> {
         button,
         is_double,
     };
-    perform(instance, click.place, act).await
+    perform(instance, click.request, act).await
 }
 
 pub async fn type_text(instance: &Instance, wanted: Type) -> anyhow::Result<()> {
-    let into = match (wanted.element, wanted.window) {
-        (Some(element), _) => Field::Element(element),
-        (None, Some(window)) => Field::Window(window),
-        (None, None) => bail!("say where to type, with --element or --window"),
-    };
+    let into = wanted.target.field()?;
     let text = match wanted.text {
         Some(text) => text,
         None => {
@@ -224,12 +235,16 @@ pub async fn type_text(instance: &Instance, wanted: Type) -> anyhow::Result<()> 
             text
         }
     };
-    perform(instance, wanted.place, Act::Type { into, text }).await
+    perform(instance, wanted.request, Act::Type { into, text }).await
 }
 
 pub async fn press(instance: &Instance, press: Press) -> anyhow::Result<()> {
-    let Press { place, window, key } = press;
-    perform(instance, place, Act::Press { window, key }).await
+    let into = press.target.field()?;
+    let act = Act::Press {
+        into,
+        key: press.key,
+    };
+    perform(instance, press.request, act).await
 }
 
 pub async fn scroll(instance: &Instance, scroll: Scroll) -> anyhow::Result<()> {
@@ -240,34 +255,34 @@ pub async fn scroll(instance: &Instance, scroll: Scroll) -> anyhow::Result<()> {
         DirectionName::Right => Direction::Right,
     };
     let act = Act::Scroll {
-        window: scroll.window,
+        within: scroll.target.field()?,
         direction,
         amount: scroll.amount,
     };
-    perform(instance, scroll.place, act).await
+    perform(instance, scroll.request, act).await
 }
 
 async fn look(
     instance: &Instance,
-    place: Where,
+    request: Request,
     look: Look,
 ) -> anyhow::Result<(ComputerName, Seen)> {
     let app = RunningApp::of(instance)?;
-    let Computer { id, name, .. } = app.computer(&place.on).await?;
-    match app.look(id, place.agent, look).await? {
+    let Computer { id, name, .. } = app.computer(&request.on).await?;
+    match app.look(id, request.agent, look).await? {
         Ok(seen) => Ok((name, seen)),
         Err(obstacle) => bail!(explain(&name, &obstacle)),
     }
 }
 
-async fn perform(instance: &Instance, place: Where, act: Act) -> anyhow::Result<()> {
+async fn perform(instance: &Instance, request: Request, act: Act) -> anyhow::Result<()> {
     let app = RunningApp::of(instance)?;
-    let Computer { id, name, .. } = app.computer(&place.on).await?;
-    let effect = match app.act(id, place.agent, act).await? {
+    let Computer { id, name, .. } = app.computer(&request.on).await?;
+    let effect = match app.act(id, request.agent, act).await? {
         Ok(effect) => effect,
         Err(obstacle) => bail!(explain(&name, &obstacle)),
     };
-    if place.json {
+    if request.json {
         let done = Done {
             computer: name,
             effect,

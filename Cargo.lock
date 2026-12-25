@@ -725,6 +725,7 @@ dependencies = [
  "seam-screen",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror",
  "tokio",
  "windows",

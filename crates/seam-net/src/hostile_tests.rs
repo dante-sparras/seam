@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use seam_core::{Act, AgentName, ComputerId, ComputerName, Look, Permission, Permissions};
+use seam_core::{Act, Agent, ComputerId, Look, Permission, Permissions};
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
 
@@ -33,11 +33,11 @@ impl ThisComputer for Slow {
         Permissions::from([Permission::See])
     }
 
-    fn look(&self, _: ComputerName, _: AgentName, _: Look) -> Answering {
+    fn look(&self, _: Agent, _: Look) -> Answering {
         Box::pin(async { Err("not here".to_owned()) })
     }
 
-    fn act(&self, _: ComputerName, _: AgentName, _: Act) -> Answering {
+    fn act(&self, _: Agent, _: Act) -> Answering {
         Box::pin(async { Err("not here".to_owned()) })
     }
 

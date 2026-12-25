@@ -14,6 +14,8 @@ $laptop = "drive-$PID-laptop"
 $copies = @($desktop, $laptop)
 $laptopPort = Get-FreePort
 $folder = Join-Path ([IO.Path]::GetTempPath()) "seam-drive-$PID"
+$agentBefore = $env:SEAM_AGENT
+$env:SEAM_AGENT = 'Claude'
 $onLaptop = @('--on', $laptop, '--instance', $desktop)
 
 function Open-TestWindow([string] $Name, [int] $Left) {
@@ -46,15 +48,17 @@ function Assert-Works([string] $Agent, $Window, [string] $When) {
     $null = & $seam click @onLaptop --element (Get-ElementId $tree 'Save')
     Wait-Until "click on the element $When" { (Get-Report $Window).clicks -eq $clicks + 1 }
 
-    $report = Get-Report $Window
-    $null = & $seam click @onLaptop --at "$($report.saveX),$($report.saveY)"
+    [Seam.Display]::UsePhysicalPixels()
+    $null = & $seam click @onLaptop --at ([Seam.Display]::CenterOf([IntPtr] (Get-Report $Window).saveHandle))
     Assert-Equal 0 $LASTEXITCODE "exit code of a click at a position $When"
     Wait-Until "click at a position $When" { (Get-Report $Window).clicks -eq $clicks + 2 }
 
-    $null = & $seam scroll @onLaptop --window $listed.id down
-    Assert-Equal 0 $LASTEXITCODE "exit code of scrolling $When"
-    $null = & $seam press @onLaptop --window $listed.id tab
-    Assert-Equal 0 $LASTEXITCODE "exit code of a key $When"
+    $null = & $seam press @onLaptop --window $listed.id f5
+    Wait-Until "key $When" { (Get-Report $Window).key -eq 'F5' }
+
+    $first = (Get-Report $Window).firstLine
+    $null = & $seam scroll @onLaptop --element (Get-ElementId $tree 'Lines') down
+    Wait-Until "list scrolled $When" { (Get-Report $Window).firstLine -gt $first }
 }
 
 try {
@@ -84,10 +88,17 @@ try {
         [Seam.Display]::Focus([IntPtr] (Get-Report $inUse).handle)
         [Seam.Display]::MovePointer(700, 600)
         $before = [Seam.Display]::PointerAndFocus()
-
-        Assert-Works 'Claude' $windows[0] 'at 100%'
-        Assert-Works 'Codex' $windows[1] 'at 100%'
-        Assert-Equal $before ([Seam.Display]::PointerAndFocus()) 'pointer and focused window after both agents worked'
+        [Seam.Display]::StartWatching()
+        try {
+            Assert-Works 'Claude' $windows[0] 'at 100%'
+            Assert-Works 'Codex' $windows[1] 'at 100%'
+            if ($env:CI) {
+                cargo test --quiet -p seam-control --test background -- --ignored
+                Assert-Equal 0 $LASTEXITCODE 'exit code of two agents working at once'
+            }
+        }
+        finally { $seen = [Seam.Display]::StopWatching() }
+        Assert-Equal $before ($seen -join ' then ') 'pointer and focused window the whole time'
         Assert-Equal '' (Get-Report $inUse).text 'text in the window that the person uses'
 
         $outside = (& $seam click @onLaptop --at 99999,1 2>&1) -join ' '
@@ -96,7 +107,7 @@ try {
         Assert-Equal $true ($gone -match 'there is no window 4000000000') 'window that is not there being named'
 
         $drivers = @(Get-CimInstance Win32_Process -Filter "Name = 'cua-driver.exe' AND ParentProcessId = $($laptopApp.Id)")
-        Assert-Equal 1 $drivers.Count 'cua-driver programs started by the laptop'
+        Assert-Equal 2 $drivers.Count 'cua-driver programs, one for each agent'
         Assert-Equal (Join-Path $programs 'cua-driver\cua-driver.exe') $drivers[0].ExecutablePath 'cua-driver being the pinned copy'
 
         if ($env:CI) {
@@ -113,7 +124,7 @@ try {
     else { Write-Output 'skip  controlling windows, because allowing it needs an administrator' }
 }
 finally {
-    Remove-Item Env:SEAM_AGENT -ErrorAction SilentlyContinue
+    $env:SEAM_AGENT = $agentBefore
     Stop-Started
     Remove-AppData $copies
     if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }

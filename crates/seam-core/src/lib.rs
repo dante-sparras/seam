@@ -9,8 +9,8 @@ mod program_files;
 
 pub use computer::{ComputerId, ComputerName, InvalidId, InvalidName};
 pub use control::{
-    Act, AgentName, Direction, Effect, ElementId, Field, InvalidAgentName, InvalidElement, Look,
-    MouseButton, Seen, Spot, Window, WindowId,
+    Act, Agent, AgentName, Direction, Effect, ElementId, Field, InvalidAgentName, InvalidElement,
+    Look, MouseButton, Seen, Spot, Window, WindowId,
 };
 pub use durable::replace_file;
 pub use instance::{Instance, InvalidInstance};

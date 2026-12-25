@@ -1,10 +1,10 @@
 mod this_computer;
 
-use std::{net::SocketAddr, path::PathBuf, sync::Arc};
+use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use clap::Parser;
-use seam_control::BackgroundControl;
+use seam_control::{BackgroundControl, CuaSettings};
 use seam_core::{ComputerName, Instance, Obstacle, PermissionStore};
 use seam_ipc::{
     Answered, AppReply, AppRequest, Computer, Endpoint, Listener, Pairing, Status, current_account,
@@ -15,6 +15,8 @@ use seam_net::{
 };
 
 use this_computer::SignedInComputer;
+
+const PATIENCE_WITH_CUA_DRIVER: Duration = Duration::from_secs(12);
 
 #[derive(Parser)]
 #[command(version, about = "The part of Seam that runs as the signed-in person")]
@@ -56,7 +58,11 @@ async fn main() -> anyhow::Result<()> {
         listen,
         this_computer: Box::new(SignedInComputer {
             permissions: PermissionStore::of(&instance),
-            background: Arc::new(BackgroundControl::beside(std::env::current_exe()?)),
+            background: Arc::new(BackgroundControl::new(CuaSettings {
+                folder: std::env::current_exe()?.with_file_name("cua-driver"),
+                home: data_folder(&instance)?,
+                patience: PATIENCE_WITH_CUA_DRIVER,
+            })),
         }),
     })?);
     listener

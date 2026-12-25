@@ -7,7 +7,7 @@ use seam_core::{
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-const LONGEST_MESSAGE: u64 = 1024 * 1024;
+const LONGEST_MESSAGE: u64 = 2 * 1024 * 1024;
 
 pub trait Program {
     type Request: Serialize + DeserializeOwned + Send + Sync;

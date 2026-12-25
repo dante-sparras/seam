@@ -38,16 +38,23 @@ $list.SetBounds(10, 95, 300, 100)
 $form.Controls.AddRange(@($note, $save, $list))
 
 $script:clicks = 0
+$script:key = ''
+$script:firstLine = 0
 $write = {
-    $corner = $save.PointToScreen([Drawing.Point]::new(50, 15))
-    $state = @{ clicks = $script:clicks; text = $note.Text; saveX = $corner.X; saveY = $corner.Y; handle = [long] $form.Handle }
+    $state = @{ clicks = $script:clicks; text = $note.Text; key = $script:key; firstLine = $list.TopIndex; handle = [long] $form.Handle; saveHandle = [long] $save.Handle }
     $unfinished = "$Report.unfinished"
     Set-Content -LiteralPath $unfinished -Value ($state | ConvertTo-Json -Compress)
     Move-Item -LiteralPath $unfinished -Destination $Report -Force
 }
 $save.add_Click({ $script:clicks++; & $write })
 $note.add_TextChanged($write)
+$form.KeyPreview = $true
+$form.add_KeyDown({ $script:key = "$($_.KeyCode)"; & $write })
 $form.add_Shown($write)
+$watch = [Windows.Forms.Timer]::new()
+$watch.Interval = 50
+$watch.add_Tick({ if ($list.TopIndex -ne $script:firstLine) { $script:firstLine = $list.TopIndex; & $write } })
+$watch.Start()
 $timer = [Windows.Forms.Timer]::new()
 $timer.Interval = 1000 * $Seconds
 $timer.add_Tick({ $form.Close() })

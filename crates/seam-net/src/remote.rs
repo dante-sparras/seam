@@ -1,8 +1,7 @@
 use std::{pin::Pin, time::Duration};
 
 use seam_core::{
-    Act, AgentName, ComputerId, ComputerName, Effect, Look, Permission, Permissions, Screenshot,
-    Seen,
+    Act, Agent, AgentName, ComputerId, Effect, Look, Permission, Permissions, Screenshot, Seen,
 };
 use serde::{Deserialize, Serialize};
 
@@ -63,6 +62,6 @@ pub type Answering = Pin<Box<dyn Future<Output = Result<RemoteAnswer, String>> +
 pub trait ThisComputer: Send + Sync + 'static {
     fn permissions_of(&self, other: ComputerId) -> Permissions;
     fn take_screenshot(&self, monitor: Option<u32>) -> Answering;
-    fn look(&self, from: ComputerName, agent: AgentName, look: Look) -> Answering;
-    fn act(&self, from: ComputerName, agent: AgentName, act: Act) -> Answering;
+    fn look(&self, agent: Agent, look: Look) -> Answering;
+    fn act(&self, agent: Agent, act: Act) -> Answering;
 }

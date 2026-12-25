@@ -1,9 +1,7 @@
 use std::sync::Arc;
 
 use seam_control::BackgroundControl;
-use seam_core::{
-    Act, AgentName, ComputerId, ComputerName, Look, PermissionStore, Permissions, Screenshot,
-};
+use seam_core::{Act, Agent, ComputerId, Look, PermissionStore, Permissions, Screenshot};
 use seam_net::{Answering, RemoteAnswer, RemoteReply, ThisComputer};
 use seam_screen::{Picture, take_picture};
 
@@ -17,19 +15,19 @@ impl ThisComputer for SignedInComputer {
         self.permissions.permissions_of(other)
     }
 
-    fn look(&self, from: ComputerName, agent: AgentName, look: Look) -> Answering {
+    fn look(&self, agent: Agent, look: Look) -> Answering {
         let background = Arc::clone(&self.background);
         Box::pin(async move {
-            let seen = background.look(&agent, &from, look).await;
+            let seen = background.look(&agent, look).await;
             seen.map(|seen| RemoteReply::Seen(seen).into())
                 .map_err(|error| error.to_string())
         })
     }
 
-    fn act(&self, from: ComputerName, agent: AgentName, act: Act) -> Answering {
+    fn act(&self, agent: Agent, act: Act) -> Answering {
         let background = Arc::clone(&self.background);
         Box::pin(async move {
-            let effect = background.act(&agent, &from, act).await;
+            let effect = background.act(&agent, act).await;
             effect
                 .map(|effect| RemoteReply::Done(effect).into())
                 .map_err(|error| error.to_string())

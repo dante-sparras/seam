@@ -3,7 +3,7 @@ mod cua_driver;
 mod window;
 
 pub use background::BackgroundControl;
-pub use cua_driver::CuaError;
+pub use cua_driver::{CuaError, CuaSettings};
 
 use seam_screen::ScreenError;
 use thiserror::Error;
@@ -14,6 +14,8 @@ pub enum ControlError {
     Cua(#[from] CuaError),
     #[error(transparent)]
     Screen(#[from] ScreenError),
+    #[error("too many agents from that computer are at work")]
+    TooManyAgents,
     #[error("there is no window {0}")]
     NoSuchWindow(u32),
     #[error("there is no window at that position")]

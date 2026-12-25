@@ -65,7 +65,7 @@ enum Command {
     )]
     Screenshot(screenshot::Wanted),
     #[command(about = "List the windows of a paired computer")]
-    Windows(control::Where),
+    Windows(control::Request),
     #[command(about = "Show the buttons, fields and other elements of a window")]
     Elements(control::ElementsOf),
     #[command(
@@ -107,7 +107,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         }
         Command::Deny(subject) => permissions::change(&instance, Change::Deny, &subject).await?,
         Command::Screenshot(wanted) => screenshot::save(&instance, &wanted).await?,
-        Command::Windows(place) => control::windows(&instance, place).await?,
+        Command::Windows(request) => control::windows(&instance, request).await?,
         Command::Elements(wanted) => control::elements(&instance, wanted).await?,
         Command::Click(click) => control::click(&instance, click).await?,
         Command::Type(wanted) => control::type_text(&instance, wanted).await?,

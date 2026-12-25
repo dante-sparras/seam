@@ -3,9 +3,9 @@ use std::{fmt, str::FromStr};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{ComputerName, InvalidName};
+use crate::{ComputerId, ComputerName, InvalidName};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct AgentName(ComputerName);
 
 impl FromStr for AgentName {
@@ -25,6 +25,19 @@ pub struct InvalidAgentName;
 impl fmt::Display for AgentName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.fmt(f)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Agent {
+    pub name: AgentName,
+    pub computer: ComputerId,
+    pub computer_name: ComputerName,
+}
+
+impl fmt::Display for Agent {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{} on {}", self.name, self.computer_name)
     }
 }
 
@@ -145,11 +158,11 @@ pub enum Act {
         text: String,
     },
     Press {
-        window: WindowId,
+        into: Field,
         key: String,
     },
     Scroll {
-        window: WindowId,
+        within: Field,
         direction: Direction,
         amount: u8,
     },

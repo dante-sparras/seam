@@ -3,13 +3,13 @@
 use std::{
     path::{Path, PathBuf},
     process::{Child, Command},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
-use seam_control::BackgroundControl;
+use seam_control::{BackgroundControl, CuaSettings};
 use seam_core::{
-    Act, AgentName, ComputerName, Direction, ElementId, Field, Look, MouseButton, Seen, Spot,
-    WindowId,
+    Act, Agent, ComputerId, Direction, ElementId, Field, Look, MouseButton, Seen, Spot, WindowId,
 };
 use serde_json::Value;
 
@@ -63,26 +63,30 @@ impl Drop for TestWindow {
     }
 }
 
+fn agent(name: &str) -> Agent {
+    Agent {
+        name: name.parse().unwrap(),
+        computer: ComputerId::from_bytes([1; 32]),
+        computer_name: "desktop".parse().unwrap(),
+    }
+}
+
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
 }
 
-struct Agent {
-    control: std::sync::Arc<BackgroundControl>,
-    name: AgentName,
-    from: ComputerName,
+struct Worker {
+    control: Arc<BackgroundControl>,
+    agent: Agent,
 }
 
-impl Agent {
+impl Worker {
     async fn see(&self, look: Look) -> Seen {
-        self.control
-            .look(&self.name, &self.from, look)
-            .await
-            .unwrap()
+        self.control.look(&self.agent, look).await.unwrap()
     }
 
     async fn act(&self, act: Act) {
-        self.control.act(&self.name, &self.from, act).await.unwrap();
+        self.control.act(&self.agent, act).await.unwrap();
     }
 
     async fn window(&self, title: &str) -> WindowId {
@@ -122,16 +126,18 @@ async fn two_agents_work_in_two_windows_at_once() {
         TestWindow::open("one", &folder, 60),
         TestWindow::open("two", &folder, 460),
     ];
-    let program = root().join("target/debug/seam-app.exe");
-    let control = std::sync::Arc::new(BackgroundControl::beside(program));
-    let agent = |name: &str| Agent {
-        control: std::sync::Arc::clone(&control),
-        name: name.parse().unwrap(),
-        from: "desktop".parse().unwrap(),
+    let control = Arc::new(BackgroundControl::new(CuaSettings {
+        folder: root().join("target/debug/cua-driver"),
+        home: folder.clone(),
+        patience: Duration::from_secs(12),
+    }));
+    let worker = |name: &str| Worker {
+        control: Arc::clone(&control),
+        agent: agent(name),
     };
-    let work = async |agent: Agent, test: &TestWindow| {
+    let work = async |agent: Worker, test: &TestWindow| {
         let window = agent.window(&test.title).await;
-        let text = format!("from {} åäö </text>", agent.name);
+        let text = format!("from {} åäö </text>", agent.agent);
         let tree = agent.tree(window).await;
         let note = element(&tree, "Note");
         let save = element(&tree, "Save");
@@ -148,33 +154,22 @@ async fn two_agents_work_in_two_windows_at_once() {
                 is_double: false,
             })
             .await;
-        let state = test.until(|state| state["clicks"] == 1 && state["text"] == text);
-        let place = |name: &str| u32::try_from(state[name].as_i64().unwrap()).unwrap();
+        test.until(|state| state["clicks"] == 1 && state["text"] == text);
         agent
-            .act(Act::Click {
-                on: Spot::Position {
-                    monitor: 1,
-                    x: place("saveX"),
-                    y: place("saveY"),
-                },
-                button: MouseButton::Left,
-                is_double: false,
+            .act(Act::Press {
+                into: Field::Window(window),
+                key: "f5".to_owned(),
             })
             .await;
-        test.until(|state| state["clicks"] == 2);
+        test.until(|state| state["key"] == "F5");
         agent
             .act(Act::Scroll {
-                window,
+                within: Field::Element(element(&tree, "Lines")),
                 direction: Direction::Down,
                 amount: 3,
             })
             .await;
-        agent
-            .act(Act::Press {
-                window,
-                key: "tab".to_owned(),
-            })
-            .await;
+        test.until(|state| state["firstLine"].as_i64() > Some(0));
 
         agent.tree(window).await;
         let reused = Act::Click {
@@ -182,7 +177,7 @@ async fn two_agents_work_in_two_windows_at_once() {
             button: MouseButton::Left,
             is_double: false,
         };
-        let refused = agent.control.act(&agent.name, &agent.from, reused).await;
+        let refused = agent.control.act(&agent.agent, reused).await;
         assert!(
             refused
                 .unwrap_err()
@@ -192,8 +187,8 @@ async fn two_agents_work_in_two_windows_at_once() {
     };
 
     tokio::join!(
-        work(agent("Claude"), &windows[0]),
-        work(agent("Codex"), &windows[1])
+        work(worker("Claude"), &windows[0]),
+        work(worker("Codex"), &windows[1])
     );
 
     drop(windows);

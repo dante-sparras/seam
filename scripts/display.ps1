@@ -105,6 +105,39 @@ namespace Seam
             SetCursorPos(x, y);
         }
 
+        [StructLayout(LayoutKind.Sequential)] struct Edges { public int Left, Top, Right, Bottom; }
+        [DllImport("user32")] static extern bool GetWindowRect(IntPtr window, out Edges edges);
+
+        public static string CenterOf(IntPtr window)
+        {
+            Edges edges;
+            GetWindowRect(window, out edges);
+            return (edges.Left + edges.Right) / 2 + "," + (edges.Top + edges.Bottom) / 2;
+        }
+
+        static System.Threading.Thread watcher;
+        static volatile bool isWatching;
+        static System.Collections.Generic.HashSet<string> seen;
+
+        public static void StartWatching()
+        {
+            seen = new System.Collections.Generic.HashSet<string>();
+            isWatching = true;
+            watcher = new System.Threading.Thread(() =>
+            {
+                UsePhysicalPixels();
+                while (isWatching) { seen.Add(PointerAndFocus()); System.Threading.Thread.Sleep(2); }
+            });
+            watcher.Start();
+        }
+
+        public static string[] StopWatching()
+        {
+            isWatching = false;
+            watcher.Join();
+            return System.Linq.Enumerable.ToArray(seen);
+        }
+
         public static string PointerAndFocus()
         {
             Point point;

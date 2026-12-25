@@ -10,7 +10,7 @@ use std::{
 };
 
 use seam_core::{
-    Act, AgentName, ComputerId, ComputerName, Effect, Field, Look, Monitor, Obstacle, Permission,
+    Act, Agent, AgentName, ComputerId, Effect, Field, Look, Monitor, Obstacle, Permission,
     Permissions, Screenshot, Seen,
 };
 use seam_net::{
@@ -34,17 +34,21 @@ impl ThisComputer for Pretend {
         self.0.lock().unwrap().clone()
     }
 
-    fn look(&self, from: ComputerName, agent: AgentName, _: Look) -> Answering {
+    fn look(&self, agent: Agent, look: Look) -> Answering {
+        let length = match look {
+            Look::Windows => 200_000,
+            Look::Elements { .. } => 3_000_000,
+        };
         Box::pin(async move {
             Ok(RemoteReply::Seen(Seen::Elements {
-                tree: format!("{agent} on {from}: {}", "x".repeat(200_000)),
+                tree: format!("{agent}: {}", "x".repeat(length)),
                 is_complete: true,
             })
             .into())
         })
     }
 
-    fn act(&self, _: ComputerName, _: AgentName, _: Act) -> Answering {
+    fn act(&self, _: Agent, _: Act) -> Answering {
         Box::pin(async { Ok(RemoteReply::Done(Effect::Confirmed).into()) })
     }
 
@@ -600,4 +604,17 @@ async fn looking_needs_see_and_acting_needs_control() {
         }
         other => panic!("{other:?}"),
     }
+    let too_much = RemoteRequest::Look {
+        agent: "claude".parse().unwrap(),
+        look: Look::Elements {
+            window: 1,
+            find: None,
+        },
+    };
+    assert_eq!(
+        ask(&too_much).await,
+        Err(Obstacle::Failed {
+            reason: "the answer is too large to send".to_owned()
+        })
+    );
 }

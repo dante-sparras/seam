@@ -21,15 +21,15 @@ use tokio::{
     time::{Instant, sleep, timeout},
 };
 
-use seam_core::{ComputerId, ComputerName, Obstacle, Permission, Permissions};
+use seam_core::{Agent, ComputerId, ComputerName, Obstacle, Permission, Permissions};
 
 use crate::{
     attempt::{Attempt, PairingError, PairingState, TIME_TO_PAIR},
     callers::Callers,
     discovery::{Discovery, Nearby, Sighting},
     frame::{
-        LONGEST_FROM_A_PAIRED_COMPUTER, fits, receive, receive_payload, receive_up_to, send,
-        send_payload,
+        LONGEST_FROM_A_PAIRED_COMPUTER, fits, is_short_enough, receive, receive_payload,
+        receive_up_to, send, send_payload,
     },
     identity::Identity,
     links::{Link, Links, Run},
@@ -652,16 +652,25 @@ impl Shared {
             return (refusal, Vec::new());
         }
         let time_to_answer = request.time_to_answer();
+        let agent_named = |name| Agent {
+            name,
+            computer: from,
+            computer_name: known_as,
+        };
         let answering = match request {
             RemoteRequest::Check { .. } => {
                 return (Outcome::Reply(RemoteReply::Allowed), Vec::new());
             }
             RemoteRequest::Screenshot { monitor } => self.this_computer.take_screenshot(monitor),
-            RemoteRequest::Look { agent, look } => self.this_computer.look(known_as, agent, look),
-            RemoteRequest::Act { agent, act } => self.this_computer.act(known_as, agent, act),
+            RemoteRequest::Look { agent, look } => {
+                self.this_computer.look(agent_named(agent), look)
+            }
+            RemoteRequest::Act { agent, act } => self.this_computer.act(agent_named(agent), act),
         };
         match timeout(time_to_answer, answering).await {
-            Ok(Ok(RemoteAnswer { reply, payload })) if fits(&payload) => {
+            Ok(Ok(RemoteAnswer { reply, payload }))
+                if fits(&payload) && is_short_enough(&reply) =>
+            {
                 (Outcome::Reply(reply), payload)
             }
             Ok(Ok(_)) => failed("the answer is too large to send"),

@@ -42,6 +42,12 @@ pub async fn receive_up_to<M: DeserializeOwned>(
     Ok(serde_json::from_slice(&body)?)
 }
 
+pub fn is_short_enough(message: &impl Serialize) -> bool {
+    const ROOM_FOR_ITS_ENVELOPE: usize = 1024;
+    let longest = LONGEST_FROM_A_PAIRED_COMPUTER as usize - ROOM_FOR_ITS_ENVELOPE;
+    serde_json::to_vec(message).is_ok_and(|body| body.len() <= longest)
+}
+
 pub fn fits(payload: &[u8]) -> bool {
     payload.len() <= LARGEST_PAYLOAD as usize
 }
