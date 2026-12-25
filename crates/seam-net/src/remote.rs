@@ -1,4 +1,4 @@
-use seam_core::Permission;
+use seam_core::{ComputerName, Permission};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
@@ -22,12 +22,12 @@ pub enum RemoteReply {
     Allowed,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Error)]
+#[derive(Clone, Debug, PartialEq, Eq, Error)]
 pub enum RemoteError {
     #[error("the computer is not connected")]
     NotConnected,
     #[error("the computer does not allow this")]
-    Refused,
+    Refused { known_as: ComputerName },
     #[error("the computer did not answer")]
     NoAnswer,
 }

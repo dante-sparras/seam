@@ -31,6 +31,7 @@ impl Program for Service {
 #[serde(rename_all = "snake_case")]
 pub enum AppRequest {
     Status,
+    ThisComputer,
     Computers,
     WaitToPair,
     PairWith {
@@ -51,6 +52,7 @@ pub enum AppRequest {
 #[serde(rename_all = "snake_case")]
 pub enum AppReply {
     Status(Status),
+    ThisComputer { name: ComputerName, id: ComputerId },
     Computers(Vec<Computer>),
     Pairing(Pairing),
     Check(Check),
@@ -80,7 +82,7 @@ pub struct Computer {
 #[serde(rename_all = "snake_case")]
 pub enum Check {
     Allowed,
-    Refused { this_computer: ComputerName },
+    Refused { known_as: ComputerName },
     NotConnected,
     NoAnswer,
 }

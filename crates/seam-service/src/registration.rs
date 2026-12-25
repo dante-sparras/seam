@@ -6,7 +6,9 @@ use std::{
 };
 
 use anyhow::{Context, bail};
-use seam_core::{Instance, folder_only_administrators_can_change};
+use seam_core::{
+    Instance, PermissionStore, SERVICE_PROGRAM, folder_only_administrators_can_change,
+};
 use windows::Win32::Foundation::ERROR_SERVICE_DOES_NOT_EXIST;
 use windows_service::{
     service::{
@@ -18,7 +20,6 @@ use windows_service::{
 
 use crate::failure;
 
-const PROGRAM: &str = "seam-service.exe";
 const TIME_TO_CHANGE: Duration = Duration::from_secs(10);
 const PAUSE: Duration = Duration::from_millis(100);
 
@@ -44,7 +45,7 @@ pub fn install(instance: &Instance) -> anyhow::Result<()> {
     let installed = copy_and_register(&manager, instance, &folder);
     if installed.is_err() {
         let _ = unregister(&manager, instance);
-        let _ = remove_when_unlocked(|| fs::remove_file(folder.join(PROGRAM)));
+        let _ = remove_when_unlocked(|| fs::remove_file(folder.join(SERVICE_PROGRAM)));
         let _ = failure::forget_in(&folder);
         let _ = fs::remove_dir(&folder);
     }
@@ -57,7 +58,7 @@ fn copy_and_register(
     folder: &Path,
 ) -> anyhow::Result<()> {
     fs::create_dir_all(folder)?;
-    let program = folder.join(PROGRAM);
+    let program = folder.join(SERVICE_PROGRAM);
     fs::copy(std::env::current_exe()?, &program)?;
 
     let info = ServiceInfo {
@@ -90,10 +91,13 @@ fn copy_and_register(
 pub fn uninstall(instance: &Instance) -> anyhow::Result<()> {
     let folder = folder_only_administrators_can_change(instance)?;
     if std::env::current_exe()?.starts_with(&folder) {
-        bail!("the installed copy cannot remove itself. Run another copy of {PROGRAM}");
+        bail!("the installed copy cannot remove itself. Run another copy of {SERVICE_PROGRAM}");
     }
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
     unregister(&manager, instance)?;
+    PermissionStore::of(instance)
+        .remove_all()
+        .context("cannot remove the permissions. Run this as an administrator")?;
     remove_when_unlocked(|| fs::remove_dir_all(&folder))
         .with_context(|| format!("cannot remove {}", folder.display()))
 }

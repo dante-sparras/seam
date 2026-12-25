@@ -8,6 +8,8 @@ use windows::Win32::{
     UI::Shell::{FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, SHGetKnownFolderPath},
 };
 
+pub const SERVICE_PROGRAM: &str = "seam-service.exe";
+
 fn program_files() -> io::Result<PathBuf> {
     let path = unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None) }?;
     let text = unsafe { path.to_string() };

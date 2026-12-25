@@ -2,7 +2,7 @@ use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
 use anyhow::Context;
 use clap::Parser;
-use seam_core::{ComputerName, Instance, PermissionFile};
+use seam_core::{ComputerName, Instance, PermissionStore};
 use seam_ipc::{
     AppReply, AppRequest, Check, Computer, Endpoint, Listener, Pairing, Status, current_account,
 };
@@ -45,11 +45,12 @@ async fn main() -> anyhow::Result<()> {
     let endpoint = Endpoint::app(&instance, &current_account()?);
     let listener =
         Listener::bind(&endpoint).with_context(|| format!("cannot start instance {instance}"))?;
+    let store = PermissionStore::of(&instance);
     let network = Arc::new(Network::start(Settings {
         folder: data_folder(&instance)?,
         name,
         listen,
-        permissions: PermissionFile::of(&instance)?,
+        permissions_of: Box::new(move |computer| store.permissions_of(computer)),
     })?);
     listener
         .serve(move |request| {
@@ -70,6 +71,13 @@ async fn answer(network: &Network, request: AppRequest) -> AppReply {
         AppRequest::Status => {
             return AppReply::Status(Status::of_this_process(env!("CARGO_PKG_VERSION")));
         }
+        AppRequest::ThisComputer => {
+            let (name, id) = network.this_computer();
+            return AppReply::ThisComputer {
+                name: name.clone(),
+                id,
+            };
+        }
         AppRequest::Computers => {
             let computers = network.computers().into_iter().map(describe_computer);
             return AppReply::Computers(computers.collect());
@@ -82,9 +90,7 @@ async fn answer(network: &Network, request: AppRequest) -> AppReply {
             let answer = network.ask(computer, &request).await;
             return AppReply::Check(match answer {
                 Ok(RemoteReply::Allowed) => Check::Allowed,
-                Err(RemoteError::Refused) => Check::Refused {
-                    this_computer: network.name().clone(),
-                },
+                Err(RemoteError::Refused { known_as }) => Check::Refused { known_as },
                 Err(RemoteError::NotConnected) => Check::NotConnected,
                 Err(RemoteError::NoAnswer) => Check::NoAnswer,
             });

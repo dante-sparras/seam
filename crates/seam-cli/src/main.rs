@@ -7,8 +7,8 @@ mod status;
 
 use std::process::ExitCode;
 
-use clap::{Args, Parser, Subcommand};
-use seam_core::{Instance, Permission};
+use clap::{Parser, Subcommand};
+use seam_core::{Change, Instance, Permission};
 
 #[derive(Parser)]
 #[command(
@@ -42,9 +42,9 @@ enum Command {
         json: bool,
     },
     #[command(about = "Let a paired computer see or control this one. Asks for an administrator")]
-    Allow(Change),
+    Allow(permissions::Subject),
     #[command(about = "Stop letting a paired computer do something. Asks for an administrator")]
-    Deny(Change),
+    Deny(permissions::Subject),
     #[command(about = "Ask a paired computer whether it lets this one do something")]
     Check {
         #[arg(help = "The paired computer's name")]
@@ -70,40 +70,16 @@ enum Command {
     },
 }
 
-#[derive(Args)]
-struct Change {
-    #[arg(help = "The paired computer's name")]
-    computer: String,
-    #[arg(required = true, help = "see, control or secure-desktop")]
-    permissions: Vec<Permission>,
-    #[arg(long, help = "Print JSON")]
-    json: bool,
-}
-
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> anyhow::Result<ExitCode> {
     let Arguments { instance, command } = Arguments::parse();
     match command {
         Command::Status { json } => status::show(&instance, json).await?,
         Command::Computers { json } => computers::show(&instance, json).await?,
-        Command::Allow(change) => {
-            permissions::allow(
-                &instance,
-                &change.computer,
-                &change.permissions,
-                change.json,
-            )
-            .await?;
+        Command::Allow(subject) => {
+            permissions::change(&instance, Change::Allow, &subject).await?;
         }
-        Command::Deny(change) => {
-            permissions::deny(
-                &instance,
-                &change.computer,
-                &change.permissions,
-                change.json,
-            )
-            .await?;
-        }
+        Command::Deny(subject) => permissions::change(&instance, Change::Deny, &subject).await?,
         Command::Check {
             computer,
             permission,

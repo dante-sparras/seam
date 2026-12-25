@@ -24,7 +24,7 @@ crates/
 - Every program takes `--instance <name>`, so test copies stay apart from the person's own Seam. Always pass your own name when you start one, and start `seam-app` with `--listen 127.0.0.1:0`. Any other address announces it on the network and makes Windows ask about the firewall.
 - Run the service with `seam-service console`. `seam-service install` adds a real SYSTEM service, so run it only in CI or a virtual machine.
 - Unsafe code is denied by default. Keep it in small modules that wrap Win32, such as `crates/seam-ipc/src/win32.rs`.
-- `seam allow` and `seam deny` open an approval prompt on the person's screen. Run them only when the person asked for the change.
+- `seam allow` and `seam deny` need the installed service, and open an approval prompt on the person's screen. Run them only when the person asked for the change.
 
 ## Before you finish
 

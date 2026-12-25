@@ -1,10 +1,12 @@
 mod failure;
+mod permissions;
+mod question;
 mod registration;
 mod windows_service_host;
 
 use anyhow::Context;
-use clap::{Parser, Subcommand};
-use seam_core::{ComputerId, Instance, Permission, PermissionFile};
+use clap::{Args, Parser, Subcommand};
+use seam_core::{ComputerId, ComputerName, Instance, Permission};
 use seam_ipc::{Endpoint, Listener, ServiceReply, ServiceRequest, Status};
 
 #[derive(Parser)]
@@ -24,17 +26,28 @@ enum Command {
     Uninstall,
     #[command(about = "Run in this terminal as the current user, for development")]
     Console,
-    #[command(about = "Change what a paired computer may do to this one. Needs an administrator")]
-    Permissions {
-        #[arg(long, help = "The id that `seam computers --json` shows")]
-        computer: ComputerId,
-        #[arg(long)]
-        allow: Vec<Permission>,
-        #[arg(long)]
-        deny: Vec<Permission>,
+    #[command(about = "Ask the person to let a paired computer do something to this one")]
+    Allow {
+        #[command(flatten)]
+        subject: Subject,
+        #[arg(long, help = "What to call the computer in the question")]
+        name: ComputerName,
+    },
+    #[command(about = "Stop letting a paired computer do something to this one")]
+    Deny {
+        #[command(flatten)]
+        subject: Subject,
     },
     #[command(hide = true)]
     Run,
+}
+
+#[derive(Args)]
+struct Subject {
+    #[arg(long, help = "The id that `seam computers --json` shows")]
+    computer: ComputerId,
+    #[arg(required = true)]
+    permissions: Vec<Permission>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -44,13 +57,12 @@ fn main() -> anyhow::Result<()> {
         Command::Install => registration::install(&instance),
         Command::Uninstall => registration::uninstall(&instance),
         Command::Console => run_until(&instance, std::future::pending(), || Ok(())),
-        Command::Permissions {
-            computer,
-            allow,
-            deny,
-        } => PermissionFile::of(&instance)?
-            .change(computer, &allow, &deny)
-            .context("cannot change permissions. Run this as an administrator"),
+        Command::Allow { subject, name } => {
+            permissions::allow(&instance, subject.computer, &name, &subject.permissions)
+        }
+        Command::Deny { subject } => {
+            permissions::deny(&instance, subject.computer, &subject.permissions)
+        }
         Command::Run => windows_service_host::run(&instance),
     }
 }

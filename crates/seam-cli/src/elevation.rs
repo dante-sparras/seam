@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use anyhow::{Context, bail};
-use seam_core::{Instance, folder_only_administrators_can_change};
+use seam_core::{Instance, SERVICE_PROGRAM, folder_only_administrators_can_change};
 use windows::{
     Win32::{
         Foundation::{CloseHandle, ERROR_CANCELLED, HANDLE, WAIT_OBJECT_0},
@@ -16,8 +16,6 @@ use windows::{
     core::{HSTRING, PCWSTR, w},
 };
 
-const SERVICE_PROGRAM: &str = "seam-service.exe";
-
 struct RunningProcess(HANDLE);
 
 impl Drop for RunningProcess {
@@ -26,8 +24,8 @@ impl Drop for RunningProcess {
     }
 }
 
-pub fn run_service_program(instance: &Instance, arguments: &str) -> anyhow::Result<()> {
-    let program = HSTRING::from(service_program(instance)?.as_os_str());
+pub fn run_installed_service_program(instance: &Instance, arguments: &str) -> anyhow::Result<()> {
+    let program = HSTRING::from(installed_service_program(instance)?.as_os_str());
     let arguments = HSTRING::from(arguments);
     let mut request = SHELLEXECUTEINFOW {
         cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
@@ -49,15 +47,15 @@ pub fn run_service_program(instance: &Instance, arguments: &str) -> anyhow::Resu
     let ended = unsafe { WaitForSingleObject(process.0, INFINITE) } == WAIT_OBJECT_0;
     unsafe { GetExitCodeProcess(process.0, &mut code) }?;
     if !ended || code != 0 {
-        bail!("{SERVICE_PROGRAM} could not make the change, and ended with exit code {code}");
+        bail!("nothing changed, because the question was answered with no or the change failed");
     }
     Ok(())
 }
 
-fn service_program(instance: &Instance) -> anyhow::Result<PathBuf> {
+fn installed_service_program(instance: &Instance) -> anyhow::Result<PathBuf> {
     let installed = folder_only_administrators_can_change(instance)?.join(SERVICE_PROGRAM);
-    if installed.exists() {
-        return Ok(installed);
+    if !installed.exists() {
+        bail!("permissions can only be changed once Seam's service is installed on this computer");
     }
-    Ok(std::env::current_exe()?.with_file_name(SERVICE_PROGRAM))
+    Ok(installed)
 }

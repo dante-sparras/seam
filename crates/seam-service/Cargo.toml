@@ -15,5 +15,8 @@ clap.workspace = true
 seam-core.workspace = true
 seam-ipc.workspace = true
 tokio.workspace = true
-windows = { workspace = true, features = ["Win32_Foundation"] }
+windows = { workspace = true, features = [
+  "Win32_Foundation",
+  "Win32_UI_WindowsAndMessaging",
+] }
 windows-service.workspace = true

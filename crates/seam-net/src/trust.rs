@@ -37,7 +37,12 @@ impl TrustedComputers {
     }
 
     pub fn contains(&self, id: ComputerId) -> bool {
-        self.computers.iter().any(|computer| computer.id == id)
+        self.name_of(id).is_some()
+    }
+
+    pub fn name_of(&self, id: ComputerId) -> Option<&ComputerName> {
+        let mut computers = self.computers.iter();
+        Some(&computers.find(|computer| computer.id == id)?.name)
     }
 
     pub fn trust(&mut self, computer: Trusted) -> io::Result<()> {

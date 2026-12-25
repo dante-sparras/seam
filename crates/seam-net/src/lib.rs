@@ -14,6 +14,6 @@ mod secure;
 mod trust;
 
 pub use attempt::PairingState;
-pub use network::{DEFAULT_PORT, Network, PairedComputer, Settings, StartError};
+pub use network::{DEFAULT_PORT, Network, PairedComputer, PermissionLookup, Settings, StartError};
 pub use pairing::PairingCode;
 pub use remote::{RemoteError, RemoteReply, RemoteRequest};

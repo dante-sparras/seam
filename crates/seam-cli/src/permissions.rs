@@ -1,7 +1,8 @@
 use std::process::ExitCode;
 
 use anyhow::bail;
-use seam_core::{ComputerName, Instance, Permission, Permissions};
+use clap::Args;
+use seam_core::{Change, ComputerName, Instance, Permission, Permissions, UnknownPermission};
 use seam_ipc::{Check, Computer};
 use serde::Serialize;
 
@@ -16,57 +17,39 @@ struct Answer {
     problem: Option<String>,
 }
 
-pub async fn allow(
-    instance: &Instance,
-    computer: &str,
-    permissions: &[Permission],
+#[derive(Args)]
+pub struct Subject {
+    #[arg(help = "The paired computer's name")]
+    computer: String,
+    #[arg(required = true, help = UnknownPermission.to_string())]
+    permissions: Vec<Permission>,
+    #[arg(long, help = "Print JSON")]
     json: bool,
-) -> anyhow::Result<()> {
-    change(instance, computer, "--allow", permissions, json).await
 }
 
-pub async fn deny(
-    instance: &Instance,
-    computer: &str,
-    permissions: &[Permission],
-    json: bool,
-) -> anyhow::Result<()> {
-    change(instance, computer, "--deny", permissions, json).await
-}
-
-async fn change(
-    instance: &Instance,
-    computer: &str,
-    option: &str,
-    permissions: &[Permission],
-    json: bool,
-) -> anyhow::Result<()> {
+pub async fn change(instance: &Instance, change: Change, subject: &Subject) -> anyhow::Result<()> {
     let app = RunningApp::of(instance)?;
-    let computer = app.computer(computer).await?;
-    let mut arguments = format!(
-        "permissions --instance {instance} --computer {}",
-        computer.id
-    );
-    for permission in permissions {
-        arguments.push_str(&format!(" {option} {permission}"));
-    }
-    if !json {
+    let Computer { id, name, .. } = app.computer(&subject.computer).await?;
+    let names: Vec<_> = subject.permissions.iter().map(|each| each.name()).collect();
+    let common = format!("--instance {instance} --computer {id}");
+    let arguments = match change {
+        Change::Allow => format!("allow {common} --name \"{name}\" {}", names.join(" ")),
+        Change::Deny => format!("deny {common} {}", names.join(" ")),
+    };
+    if !subject.json {
         println!("Asking for an administrator's approval");
     }
-    elevation::run_service_program(instance, &arguments)?;
+    elevation::run_installed_service_program(instance, &arguments)?;
 
-    let changed = app.computer(&computer.id.to_string()).await?;
-    let wanted = option == "--allow";
-    if permissions
-        .iter()
-        .any(|permission| changed.may.contains(permission) != wanted)
-    {
-        bail!("the permissions of {} did not change", changed.name);
+    let changed = app.computer(&id.to_string()).await?;
+    let is_as_wanted = |permission| changed.may.contains(permission) == (change == Change::Allow);
+    if !subject.permissions.iter().all(is_as_wanted) {
+        bail!("the permissions of {name} did not change");
     }
-    if json {
+    if subject.json {
         println!("{}", serde_json::to_string_pretty(&changed)?);
     } else {
-        println!("{} may now {}", changed.name, in_words(&changed.may));
+        println!("{name} may now {}", in_words(&changed.may));
     }
     Ok(())
 }
@@ -81,7 +64,7 @@ pub async fn check(
     let Computer { id, name, .. } = app.computer(computer).await?;
     let problem = match app.check(id, permission).await? {
         Check::Allowed => None,
-        Check::Refused { this_computer } => Some(refusal(&name, permission, &this_computer)),
+        Check::Refused { known_as } => Some(refusal(&name, permission, &known_as)),
         Check::NotConnected => Some(format!("{name} is not connected")),
         Check::NoAnswer => Some(format!("{name} did not answer")),
     };
@@ -106,14 +89,10 @@ pub async fn check(
     })
 }
 
-fn refusal(
-    computer: &ComputerName,
-    permission: Permission,
-    this_computer: &ComputerName,
-) -> String {
+fn refusal(computer: &ComputerName, permission: Permission, known_as: &ComputerName) -> String {
     format!(
         "{computer} does not let this computer {}. To allow it, run this on {computer}: \
-         seam allow \"{this_computer}\" {permission}",
+         seam allow \"{known_as}\" {permission}",
         deed(permission)
     )
 }

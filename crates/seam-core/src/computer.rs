@@ -31,8 +31,8 @@ impl FromStr for ComputerName {
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
         let allowed = |c: char| c.is_alphanumeric() || " .-_".contains(c);
-        let blank = name.trim().is_empty();
-        if blank || name.len() > LONGEST_NAME || !name.chars().all(allowed) {
+        let starts_well = name.starts_with(char::is_alphanumeric);
+        if !starts_well || name.len() > LONGEST_NAME || !name.chars().all(allowed) {
             return Err(InvalidName);
         }
         Ok(Self(name.to_owned()))
@@ -71,6 +71,11 @@ impl ComputerId {
     pub const fn from_bytes(id: [u8; ID_BYTES]) -> Self {
         Self(id)
     }
+
+    pub fn start(&self) -> String {
+        let digits = self.to_string();
+        [0, 4, 8, 12].map(|at| &digits[at..at + 4]).join(" ")
+    }
 }
 
 impl FromStr for ComputerId {
@@ -106,5 +111,26 @@ impl From<ComputerId> for String {
 impl fmt::Display for ComputerId {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         self.0.iter().try_for_each(|byte| write!(f, "{byte:02x}"))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_is_safe_to_show_and_to_type_in_a_command() {
+        for name in ["", " ", "-json", "a\"b", "a$b", "a;b", "a\nb", "a\u{202e}b"] {
+            assert_eq!(name.parse::<ComputerName>(), Err(InvalidName), "{name:?}");
+        }
+        assert!("Dante's".parse::<ComputerName>().is_err());
+        assert!("Skrivbord 2".parse::<ComputerName>().is_ok());
+    }
+
+    #[test]
+    fn the_start_of_a_key_is_shown_in_groups() {
+        let id = ComputerId::from_bytes([0xab; 32]);
+
+        assert_eq!(id.start(), "abab abab abab abab");
     }
 }
