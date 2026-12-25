@@ -4,7 +4,8 @@ mod encode;
 use seam_core::Monitor;
 use thiserror::Error;
 
-use capture::{PhysicalPixels, copy_pixels, is_ordinary_desktop_shown, unnumbered_monitors};
+pub use capture::PhysicalPixels;
+use capture::{copy_pixels, is_ordinary_desktop_shown, unnumbered_monitors};
 use encode::png_from_bgrx;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -18,6 +19,12 @@ pub struct Picture {
 pub enum ScreenError {
     #[error("there is no monitor {wanted}, only 1 to {count}")]
     NoSuchMonitor { wanted: u32, count: usize },
+    #[error("monitor {number} has only {width}x{height} pixels, counted from 0")]
+    OutsideTheMonitor {
+        number: u32,
+        width: u32,
+        height: u32,
+    },
     #[error("its screen is locked or shows an administrator prompt")]
     SecureDesktop,
     #[error("no monitor is connected or on")]
@@ -34,20 +41,38 @@ pub fn take_picture(number: Option<u32>) -> Result<Picture, ScreenError> {
         return Err(ScreenError::SecureDesktop);
     }
     let monitors = numbered(unnumbered_monitors()?);
-    let wanted = number.unwrap_or(1);
-    let monitor = *monitors
-        .iter()
-        .find(|monitor| monitor.number == wanted)
-        .ok_or(match monitors.len() {
-            0 => ScreenError::NoMonitor,
-            count => ScreenError::NoSuchMonitor { wanted, count },
-        })?;
+    let monitor = find(&monitors, number.unwrap_or(1))?;
     let pixels = copy_pixels(&monitor)?;
     Ok(Picture {
         monitor,
         png: png_from_bgrx(monitor.width, monitor.height, &pixels)?,
         monitors,
     })
+}
+
+pub fn position_on_the_desktop(monitor: u32, x: u32, y: u32) -> Result<(i32, i32), ScreenError> {
+    let _physical_pixels = PhysicalPixels::on_this_thread();
+    let monitors = numbered(unnumbered_monitors()?);
+    let monitor = find(&monitors, monitor)?;
+    if x >= monitor.width || y >= monitor.height {
+        return Err(ScreenError::OutsideTheMonitor {
+            number: monitor.number,
+            width: monitor.width,
+            height: monitor.height,
+        });
+    }
+    Ok((monitor.left + x as i32, monitor.top + y as i32))
+}
+
+fn find(monitors: &[Monitor], wanted: u32) -> Result<Monitor, ScreenError> {
+    let mut monitors_with_that_number = monitors.iter().filter(|each| each.number == wanted);
+    monitors_with_that_number
+        .next()
+        .copied()
+        .ok_or(match monitors.len() {
+            0 => ScreenError::NoMonitor,
+            count => ScreenError::NoSuchMonitor { wanted, count },
+        })
 }
 
 fn numbered(mut monitors: Vec<Monitor>) -> Vec<Monitor> {

@@ -6,7 +6,8 @@ use tokio::{
     time::timeout,
 };
 
-const LONGEST_MESSAGE: u32 = 16 * 1024;
+pub const LONGEST_FROM_A_STRANGER: u32 = 16 * 1024;
+pub const LONGEST_FROM_A_PAIRED_COMPUTER: u32 = 1024 * 1024;
 const LARGEST_PAYLOAD: u32 = 128 * 1024 * 1024;
 const CHUNK: usize = 64 * 1024;
 const LONGEST_SILENCE: Duration = Duration::from_secs(5);
@@ -22,8 +23,15 @@ pub async fn send(
 }
 
 pub async fn receive<M: DeserializeOwned>(stream: &mut (impl AsyncRead + Unpin)) -> io::Result<M> {
+    receive_up_to(LONGEST_FROM_A_STRANGER, stream).await
+}
+
+pub async fn receive_up_to<M: DeserializeOwned>(
+    longest: u32,
+    stream: &mut (impl AsyncRead + Unpin),
+) -> io::Result<M> {
     let length = stream.read_u32().await?;
-    if length > LONGEST_MESSAGE {
+    if length > longest {
         return Err(io::Error::new(
             io::ErrorKind::InvalidData,
             "the message is too long",

@@ -4,6 +4,7 @@ use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
 use anyhow::Context;
 use clap::Parser;
+use seam_control::BackgroundControl;
 use seam_core::{ComputerName, Instance, Obstacle, PermissionStore};
 use seam_ipc::{
     Answered, AppReply, AppRequest, Computer, Endpoint, Listener, Pairing, Status, current_account,
@@ -55,6 +56,7 @@ async fn main() -> anyhow::Result<()> {
         listen,
         this_computer: Box::new(SignedInComputer {
             permissions: PermissionStore::of(&instance),
+            background: Arc::new(BackgroundControl::beside(std::env::current_exe()?)),
         }),
     })?);
     listener
@@ -107,6 +109,36 @@ async fn answer(network: &Network, request: AppRequest) -> Answered<AppReply> {
                 Ok(_) => AppReply::Screenshot(Err(Obstacle::NoAnswer)),
                 Err(obstacle) => AppReply::Screenshot(Err(obstacle)),
             }
+        }
+        AppRequest::Look {
+            computer,
+            agent,
+            look,
+        } => {
+            let request = RemoteRequest::Look { agent, look };
+            AppReply::Look(match network.ask(computer, &request).await {
+                Ok(RemoteAnswer {
+                    reply: RemoteReply::Seen(seen),
+                    ..
+                }) => Ok(seen),
+                Ok(_) => Err(Obstacle::NoAnswer),
+                Err(obstacle) => Err(obstacle),
+            })
+        }
+        AppRequest::Act {
+            computer,
+            agent,
+            act,
+        } => {
+            let request = RemoteRequest::Act { agent, act };
+            AppReply::Act(match network.ask(computer, &request).await {
+                Ok(RemoteAnswer {
+                    reply: RemoteReply::Done(effect),
+                    ..
+                }) => Ok(effect),
+                Ok(_) => Err(Obstacle::NoAnswer),
+                Err(obstacle) => Err(obstacle),
+            })
         }
         AppRequest::WaitToPair => {
             network.wait_to_pair();

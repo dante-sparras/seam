@@ -9,7 +9,10 @@ use std::{
     time::Duration,
 };
 
-use seam_core::{ComputerId, Monitor, Obstacle, Permission, Permissions, Screenshot};
+use seam_core::{
+    Act, AgentName, ComputerId, ComputerName, Effect, Field, Look, Monitor, Obstacle, Permission,
+    Permissions, Screenshot, Seen,
+};
 use seam_net::{
     Answering, Network, PairingState, RemoteAnswer, RemoteReply, RemoteRequest, Settings,
     ThisComputer,
@@ -29,6 +32,20 @@ struct Pretend(Allowed);
 impl ThisComputer for Pretend {
     fn permissions_of(&self, _: ComputerId) -> Permissions {
         self.0.lock().unwrap().clone()
+    }
+
+    fn look(&self, from: ComputerName, agent: AgentName, _: Look) -> Answering {
+        Box::pin(async move {
+            Ok(RemoteReply::Seen(Seen::Elements {
+                tree: format!("{agent} on {from}: {}", "x".repeat(200_000)),
+                is_complete: true,
+            })
+            .into())
+        })
+    }
+
+    fn act(&self, _: ComputerName, _: AgentName, _: Act) -> Answering {
+        Box::pin(async { Ok(RemoteReply::Done(Effect::Confirmed).into()) })
     }
 
     fn take_screenshot(&self, monitor: Option<u32>) -> Answering {
@@ -545,5 +562,42 @@ async fn nothing_is_cut_off_while_two_new_links_become_one() {
     }
     while let Some(round) = rounds.join_next().await {
         round.unwrap();
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn looking_needs_see_and_acting_needs_control() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+    let laptop_id = laptop.network.this_computer().1;
+    let agent: AgentName = "claude".parse().unwrap();
+    let look = RemoteRequest::Look {
+        agent: agent.clone(),
+        look: Look::Windows,
+    };
+    let act = RemoteRequest::Act {
+        agent,
+        act: Act::Type {
+            into: Field::Window(1),
+            text: "a long text ".repeat(20_000),
+        },
+    };
+    let ask = async |request| desktop.network.ask(laptop_id, request).await;
+
+    assert_eq!(ask(&look).await, refused(Permission::See, "desktop"));
+    assert_eq!(ask(&act).await, refused(Permission::Control, "desktop"));
+    laptop.allowed.lock().unwrap().insert(Permission::See);
+    assert_eq!(ask(&act).await, refused(Permission::Control, "desktop"));
+    laptop.allowed.lock().unwrap().insert(Permission::Control);
+
+    assert_eq!(
+        ask(&act).await,
+        Ok(RemoteReply::Done(Effect::Confirmed).into())
+    );
+    match ask(&look).await.map(|answer| answer.reply) {
+        Ok(RemoteReply::Seen(Seen::Elements { tree, .. })) => {
+            assert!(tree.starts_with("claude on desktop: ") && tree.len() > 200_000);
+        }
+        other => panic!("{other:?}"),
     }
 }

@@ -1,5 +1,6 @@
 mod app;
 mod computers;
+mod control;
 mod elevation;
 mod obstacle;
 mod pair;
@@ -63,6 +64,22 @@ enum Command {
                       monitor."
     )]
     Screenshot(screenshot::Wanted),
+    #[command(about = "List the windows of a paired computer")]
+    Windows(control::Where),
+    #[command(about = "Show the buttons, fields and other elements of a window")]
+    Elements(control::ElementsOf),
+    #[command(
+        about = "Click in the background, without moving the person's pointer",
+        long_about = "Click an element or a position on a paired computer. It does not move the \
+                      person's pointer or change which window they are using."
+    )]
+    Click(control::Click),
+    #[command(about = "Type text in the background")]
+    Type(control::Type),
+    #[command(about = "Press one key in the background")]
+    Press(control::Press),
+    #[command(about = "Scroll a window in the background")]
+    Scroll(control::Scroll),
     #[command(
         about = "Pair with another computer",
         long_about = "Pair with another computer. Run it without a name on one computer, and with \
@@ -90,6 +107,12 @@ async fn main() -> anyhow::Result<ExitCode> {
         }
         Command::Deny(subject) => permissions::change(&instance, Change::Deny, &subject).await?,
         Command::Screenshot(wanted) => screenshot::save(&instance, &wanted).await?,
+        Command::Windows(place) => control::windows(&instance, place).await?,
+        Command::Elements(wanted) => control::elements(&instance, wanted).await?,
+        Command::Click(click) => control::click(&instance, click).await?,
+        Command::Type(wanted) => control::type_text(&instance, wanted).await?,
+        Command::Press(press) => control::press(&instance, press).await?,
+        Command::Scroll(scroll) => control::scroll(&instance, scroll).await?,
         Command::Check {
             computer,
             permission,

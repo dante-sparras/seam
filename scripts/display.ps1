@@ -86,6 +86,32 @@ namespace Seam
             return DisplayConfigSetDeviceInfo(ref scale);
         }
 
+        [DllImport("user32")] static extern bool GetCursorPos(out Point point);
+        [DllImport("user32")] static extern bool SetCursorPos(int x, int y);
+        [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr window);
+        [DllImport("user32")] static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
+
+        public static void Focus(IntPtr window)
+        {
+            const byte Alt = 0x12;
+            keybd_event(Alt, 0, 0, IntPtr.Zero);
+            SetForegroundWindow(window);
+            keybd_event(Alt, 0, 2, IntPtr.Zero);
+        }
+
+        public static void MovePointer(int x, int y)
+        {
+            SetCursorPos(x, y);
+        }
+
+        public static string PointerAndFocus()
+        {
+            Point point;
+            GetCursorPos(out point);
+            return point.X + "," + point.Y + " in window " + GetForegroundWindow();
+        }
+
         public static bool Hits(IntPtr window, int x, int y)
         {
             return WindowFromPoint(new Point { X = x, Y = y }) == window;

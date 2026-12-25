@@ -1,4 +1,5 @@
 mod computer;
+mod control;
 mod durable;
 mod instance;
 mod monitor;
@@ -7,6 +8,10 @@ mod permissions;
 mod program_files;
 
 pub use computer::{ComputerId, ComputerName, InvalidId, InvalidName};
+pub use control::{
+    Act, AgentName, Direction, Effect, ElementId, Field, InvalidAgentName, InvalidElement, Look,
+    MouseButton, Seen, Spot, Window, WindowId,
+};
 pub use durable::replace_file;
 pub use instance::{Instance, InvalidInstance};
 pub use monitor::{Monitor, Screenshot};

@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use seam_core::{ComputerId, Permission, Permissions};
+use seam_core::{Act, AgentName, ComputerId, ComputerName, Look, Permission, Permissions};
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
 
@@ -31,6 +31,14 @@ struct Slow {
 impl ThisComputer for Slow {
     fn permissions_of(&self, _: ComputerId) -> Permissions {
         Permissions::from([Permission::See])
+    }
+
+    fn look(&self, _: ComputerName, _: AgentName, _: Look) -> Answering {
+        Box::pin(async { Err("not here".to_owned()) })
+    }
+
+    fn act(&self, _: ComputerName, _: AgentName, _: Act) -> Answering {
+        Box::pin(async { Err("not here".to_owned()) })
     }
 
     fn take_screenshot(&self, _: Option<u32>) -> Answering {

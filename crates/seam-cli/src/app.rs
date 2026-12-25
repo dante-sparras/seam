@@ -1,5 +1,7 @@
 use anyhow::{Context, bail};
-use seam_core::{ComputerId, Instance, Obstacle, Permission, Screenshot};
+use seam_core::{
+    Act, AgentName, ComputerId, Effect, Instance, Look, Obstacle, Permission, Screenshot, Seen,
+};
 use seam_ipc::{
     Answer, App, AppReply, AppRequest, Computer, Endpoint, Pairing, ask, current_account,
 };
@@ -60,6 +62,40 @@ impl RunningApp {
         let Answer { reply, payload, .. } = ask(&self.0, &request).await.context(UNREACHABLE)?;
         match reply {
             AppReply::Screenshot(result) => Ok(result.map(|screenshot| (screenshot, payload))),
+            other => bail!("the app gave an unexpected answer: {other:?}"),
+        }
+    }
+
+    pub async fn look(
+        &self,
+        computer: ComputerId,
+        agent: AgentName,
+        look: Look,
+    ) -> anyhow::Result<Result<Seen, Obstacle>> {
+        let request = AppRequest::Look {
+            computer,
+            agent,
+            look,
+        };
+        match self.ask(&request).await? {
+            AppReply::Look(result) => Ok(result),
+            other => bail!("the app gave an unexpected answer: {other:?}"),
+        }
+    }
+
+    pub async fn act(
+        &self,
+        computer: ComputerId,
+        agent: AgentName,
+        act: Act,
+    ) -> anyhow::Result<Result<Effect, Obstacle>> {
+        let request = AppRequest::Act {
+            computer,
+            agent,
+            act,
+        };
+        match self.ask(&request).await? {
+            AppReply::Act(result) => Ok(result),
             other => bail!("the app gave an unexpected answer: {other:?}"),
         }
     }
