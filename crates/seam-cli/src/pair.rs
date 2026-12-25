@@ -4,7 +4,8 @@ use std::{
     time::Duration,
 };
 
-use seam_ipc::{AppRequest, Instance, Pairing};
+use seam_core::Instance;
+use seam_ipc::{AppRequest, Pairing};
 use tokio::{sync::mpsc, time::sleep};
 
 use crate::app::RunningApp;

@@ -1,11 +1,13 @@
 mod failure;
-mod program_files;
+mod permissions;
+mod question;
 mod registration;
 mod windows_service_host;
 
 use anyhow::Context;
-use clap::{Parser, Subcommand};
-use seam_ipc::{Endpoint, Instance, Listener, ServiceReply, ServiceRequest, Status};
+use clap::{Args, Parser, Subcommand};
+use seam_core::{ComputerId, ComputerName, Instance, Permission};
+use seam_ipc::{Endpoint, Listener, ServiceReply, ServiceRequest, Status};
 
 #[derive(Parser)]
 #[command(version, about = "The part of Seam that runs as SYSTEM")]
@@ -24,8 +26,28 @@ enum Command {
     Uninstall,
     #[command(about = "Run in this terminal as the current user, for development")]
     Console,
+    #[command(about = "Ask the person to let a paired computer do something to this one")]
+    Allow {
+        #[command(flatten)]
+        subject: Subject,
+        #[arg(long, help = "What to call the computer in the question")]
+        name: ComputerName,
+    },
+    #[command(about = "Stop letting a paired computer do something to this one")]
+    Deny {
+        #[command(flatten)]
+        subject: Subject,
+    },
     #[command(hide = true)]
     Run,
+}
+
+#[derive(Args)]
+struct Subject {
+    #[arg(long, help = "The id that `seam computers --json` shows")]
+    computer: ComputerId,
+    #[arg(required = true)]
+    permissions: Vec<Permission>,
 }
 
 fn main() -> anyhow::Result<()> {
@@ -35,6 +57,12 @@ fn main() -> anyhow::Result<()> {
         Command::Install => registration::install(&instance),
         Command::Uninstall => registration::uninstall(&instance),
         Command::Console => run_until(&instance, std::future::pending(), || Ok(())),
+        Command::Allow { subject, name } => {
+            permissions::allow(&instance, subject.computer, &name, &subject.permissions)
+        }
+        Command::Deny { subject } => {
+            permissions::deny(&instance, subject.computer, &subject.permissions)
+        }
         Command::Run => windows_service_host::run(&instance),
     }
 }
@@ -52,7 +80,7 @@ fn run_until(
             .with_context(|| format!("cannot start instance {instance}"))?;
         on_ready()?;
         tokio::select! {
-            result = listener.serve(handle) => result?,
+            result = listener.serve(|request| std::future::ready(handle(request))) => result?,
             () = stop => {}
         }
         Ok(())

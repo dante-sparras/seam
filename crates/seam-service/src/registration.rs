@@ -1,12 +1,14 @@
 use std::{
     ffi::OsString,
     fs, io,
-    path::{Path, PathBuf},
+    path::Path,
     time::{Duration, Instant},
 };
 
 use anyhow::{Context, bail};
-use seam_ipc::Instance;
+use seam_core::{
+    Instance, PermissionStore, SERVICE_PROGRAM, folder_only_administrators_can_change,
+};
 use windows::Win32::Foundation::ERROR_SERVICE_DOES_NOT_EXIST;
 use windows_service::{
     service::{
@@ -16,9 +18,8 @@ use windows_service::{
     service_manager::{ServiceManager, ServiceManagerAccess},
 };
 
-use crate::{failure, program_files::program_files};
+use crate::failure;
 
-const PROGRAM: &str = "seam-service.exe";
 const TIME_TO_CHANGE: Duration = Duration::from_secs(10);
 const PAUSE: Duration = Duration::from_millis(100);
 
@@ -40,10 +41,13 @@ pub fn install(instance: &Instance) -> anyhow::Result<()> {
         bail!("{name} is already installed. Uninstall it first");
     }
 
-    let folder = protected_folder(instance)?;
+    let folder = folder_only_administrators_can_change(instance)?;
     let installed = copy_and_register(&manager, instance, &folder);
     if installed.is_err() {
-        let _ = remove(&manager, instance, &folder);
+        let _ = unregister(&manager, instance);
+        let _ = remove_when_unlocked(|| fs::remove_file(folder.join(SERVICE_PROGRAM)));
+        let _ = failure::forget_in(&folder);
+        let _ = fs::remove_dir(&folder);
     }
     installed
 }
@@ -54,7 +58,7 @@ fn copy_and_register(
     folder: &Path,
 ) -> anyhow::Result<()> {
     fs::create_dir_all(folder)?;
-    let program = folder.join(PROGRAM);
+    let program = folder.join(SERVICE_PROGRAM);
     fs::copy(std::env::current_exe()?, &program)?;
 
     let info = ServiceInfo {
@@ -85,15 +89,20 @@ fn copy_and_register(
 }
 
 pub fn uninstall(instance: &Instance) -> anyhow::Result<()> {
-    let folder = protected_folder(instance)?;
+    let folder = folder_only_administrators_can_change(instance)?;
     if std::env::current_exe()?.starts_with(&folder) {
-        bail!("the installed copy cannot remove itself. Run another copy of {PROGRAM}");
+        bail!("the installed copy cannot remove itself. Run another copy of {SERVICE_PROGRAM}");
     }
     let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
-    remove(&manager, instance, &folder)
+    unregister(&manager, instance)?;
+    PermissionStore::of(instance)
+        .remove_all()
+        .context("cannot remove the permissions. Run this as an administrator")?;
+    remove_when_unlocked(|| fs::remove_dir_all(&folder))
+        .with_context(|| format!("cannot remove {}", folder.display()))
 }
 
-fn remove(manager: &ServiceManager, instance: &Instance, folder: &Path) -> anyhow::Result<()> {
+fn unregister(manager: &ServiceManager, instance: &Instance) -> anyhow::Result<()> {
     let name = service_name(instance);
     let access = ServiceAccess::STOP | ServiceAccess::QUERY_STATUS | ServiceAccess::DELETE;
     match manager.open_service(&name, access) {
@@ -111,16 +120,15 @@ fn remove(manager: &ServiceManager, instance: &Instance, folder: &Path) -> anyho
                 .with_context(|| format!("cannot remove {name}. Run this as an administrator"));
         }
     }
-    wait_until(|| match fs::remove_dir_all(folder) {
+    Ok(())
+}
+
+fn remove_when_unlocked(remove: impl Fn() -> io::Result<()>) -> anyhow::Result<()> {
+    wait_until(|| match remove() {
         Ok(()) => Ok(true),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(true),
         Err(_) => Ok(false),
     })
-    .with_context(|| format!("cannot remove {}", folder.display()))
-}
-
-fn protected_folder(instance: &Instance) -> anyhow::Result<PathBuf> {
-    Ok(program_files()?.join("Seam").join(instance.to_string()))
 }
 
 fn wait_until(mut done: impl FnMut() -> anyhow::Result<bool>) -> anyhow::Result<()> {

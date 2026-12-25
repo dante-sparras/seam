@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use quinn::{Connection, VarInt};
 use serde::{Deserialize, Serialize};
 
-use crate::computer::ComputerId;
+use seam_core::ComputerId;
 
 const REPLACED: VarInt = VarInt::from_u32(2);
 
@@ -21,9 +21,15 @@ pub struct Links(HashMap<ComputerId, Link>);
 
 impl Links {
     pub fn is_up(&self, id: ComputerId) -> bool {
-        self.0
-            .get(&id)
-            .is_some_and(|link| link.connection.close_reason().is_none())
+        self.connection_to(id).is_some()
+    }
+
+    pub fn connection_to(&self, id: ComputerId) -> Option<Connection> {
+        let connection = &self.0.get(&id)?.connection;
+        connection
+            .close_reason()
+            .is_none()
+            .then(|| connection.clone())
     }
 
     pub fn add_unless_duplicate(&mut self, id: ComputerId, link: Link) -> bool {

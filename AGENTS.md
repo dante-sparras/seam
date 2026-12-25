@@ -13,6 +13,7 @@ Rust, for Windows 11, on the toolchain in `rust-toolchain.toml`.
 
 ```text
 crates/
+├── seam-core/      # what the others share: computers, instances, permissions
 ├── seam-ipc/       # how the programs on one computer talk: names, messages, named pipes
 ├── seam-net/       # how computers talk: identity, pairing, discovery, encrypted links
 ├── seam-cli/       # seam.exe, what people and agents run
@@ -23,6 +24,7 @@ crates/
 - Every program takes `--instance <name>`, so test copies stay apart from the person's own Seam. Always pass your own name when you start one, and start `seam-app` with `--listen 127.0.0.1:0`. Any other address announces it on the network and makes Windows ask about the firewall.
 - Run the service with `seam-service console`. `seam-service install` adds a real SYSTEM service, so run it only in CI or a virtual machine.
 - Unsafe code is denied by default. Keep it in small modules that wrap Win32, such as `crates/seam-ipc/src/win32.rs`.
+- `seam allow` and `seam deny` need the installed service, and open an approval prompt on the person's screen. Run them only when the person asked for the change.
 
 ## Before you finish
 

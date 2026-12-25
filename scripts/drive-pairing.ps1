@@ -15,59 +15,11 @@ $stranger = "drive-$PID-stranger"
 $copies = @($desktop, $laptop, $stranger)
 $ports = @{}
 
-function Get-FreePort {
-    $socket = [Net.Sockets.UdpClient]::new([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, 0))
-    try { $socket.Client.LocalEndPoint.Port } finally { $socket.Dispose() }
-}
-
 function Start-App([string] $Copy) {
     $address = $OnTheNetwork ? "[::]:$($ports[$Copy])" : "127.0.0.1:$($ports[$Copy])"
     $process = Start-Program $app @('--instance', $Copy, '--name', $Copy, '--listen', $address)
     $null = Wait-Until "app of $Copy running" { (& $seam status --json --instance $Copy | ConvertFrom-Json).app.state -eq 'running' }
     $process
-}
-
-function Get-Connections([string] $Copy) {
-    $computers = @(& $seam computers --json --instance $Copy | ConvertFrom-Json)
-    ($computers | ForEach-Object { "$($_.name)=$($_.connected)" }) -join ','
-}
-
-function Start-Pair([string] $Copy, [string[]] $Arguments) {
-    $start = [Diagnostics.ProcessStartInfo]::new($seam)
-    foreach ($argument in @('pair', '--instance', $Copy) + $Arguments) { $start.ArgumentList.Add($argument) }
-    $start.RedirectStandardInput = $true
-    $start.RedirectStandardOutput = $true
-    $start.RedirectStandardError = $true
-    $process = [Diagnostics.Process]::Start($start)
-    $started.Add($process)
-    $process
-}
-
-function Read-Step([Diagnostics.Process] $Process, [string] $State) {
-    while ($true) {
-        $line = $Process.StandardOutput.ReadLineAsync()
-        if (-not $line.Wait(15000)) { throw "seam pair did not reach '$State' in time." }
-        if ($null -eq $line.Result) { throw "seam pair ended before '$State': $($Process.StandardError.ReadToEnd())" }
-        $step = $line.Result | ConvertFrom-Json
-        if ($step.state -eq $State) { return $step }
-        if ($step.state -eq 'failed') { throw "seam pair failed before '$State': $($step.reason)" }
-    }
-}
-
-function Read-Until([Diagnostics.Process] $Process, [string] $Text) {
-    $seen = ''
-    $character = [char[]]::new(1)
-    while (-not $seen.EndsWith($Text)) {
-        $read = $Process.StandardOutput.ReadAsync($character, 0, 1)
-        if (-not $read.Wait(15000) -or $read.Result -eq 0) { throw "seam pair did not show '$Text', only '$seen'." }
-        $seen += $character[0]
-    }
-    $seen
-}
-
-function Wait-Exit([Diagnostics.Process] $Process) {
-    if (-not $Process.WaitForExit(15000)) { throw 'seam pair did not end.' }
-    $Process.ExitCode
 }
 
 try {
@@ -92,7 +44,7 @@ try {
     Assert-Equal 0 (Wait-Exit $waiting) 'exit code on the laptop'
     Wait-Until 'desktop connected to the laptop' { (Get-Connections $desktop) -eq "$laptop=True" }
     Wait-Until 'laptop connected to the desktop' { (Get-Connections $laptop) -eq "$desktop=True" }
-    Assert-Equal "${laptop}: connected" (& $seam computers --instance $desktop) 'list after pairing'
+    Assert-Equal "${laptop}: connected, may do nothing to this computer" (& $seam computers --instance $desktop) 'list after pairing'
 
     Stop-Process -InputObject $laptopApp
     $laptopApp.WaitForExit()

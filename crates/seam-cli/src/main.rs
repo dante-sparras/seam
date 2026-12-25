@@ -1,12 +1,14 @@
 mod app;
 mod computers;
+mod elevation;
 mod pair;
+mod permissions;
 mod status;
 
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
-use seam_ipc::Instance;
+use seam_core::{Change, Instance, Permission};
 
 #[derive(Parser)]
 #[command(
@@ -39,6 +41,19 @@ enum Command {
         #[arg(long, help = "Print JSON")]
         json: bool,
     },
+    #[command(about = "Let a paired computer see or control this one. Asks for an administrator")]
+    Allow(permissions::Subject),
+    #[command(about = "Stop letting a paired computer do something. Asks for an administrator")]
+    Deny(permissions::Subject),
+    #[command(about = "Ask a paired computer whether it lets this one do something")]
+    Check {
+        #[arg(help = "The paired computer's name")]
+        computer: String,
+        #[arg(help = "see, control or secure-desktop")]
+        permission: Permission,
+        #[arg(long, help = "Print JSON")]
+        json: bool,
+    },
     #[command(
         about = "Pair with another computer",
         long_about = "Pair with another computer. Run it without a name on one computer, and with \
@@ -61,6 +76,15 @@ async fn main() -> anyhow::Result<ExitCode> {
     match command {
         Command::Status { json } => status::show(&instance, json).await?,
         Command::Computers { json } => computers::show(&instance, json).await?,
+        Command::Allow(subject) => {
+            permissions::change(&instance, Change::Allow, &subject).await?;
+        }
+        Command::Deny(subject) => permissions::change(&instance, Change::Deny, &subject).await?,
+        Command::Check {
+            computer,
+            permission,
+            json,
+        } => return permissions::check(&instance, &computer, permission, json).await,
         Command::Pair { computer, json } => return pair::pair(&instance, computer, json).await,
     }
     Ok(ExitCode::SUCCESS)

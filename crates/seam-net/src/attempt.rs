@@ -1,9 +1,10 @@
 use std::{io, time::Duration};
 
+use seam_core::ComputerName;
 use thiserror::Error;
 use tokio::{sync::oneshot, time::Instant};
 
-use crate::{computer::ComputerName, pairing::PairingCode};
+use crate::pairing::PairingCode;
 
 pub const TIME_TO_PAIR: Duration = Duration::from_secs(120);
 const TIME_WITHOUT_A_LOOK: Duration = Duration::from_secs(5);

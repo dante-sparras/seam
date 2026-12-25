@@ -1,16 +1,25 @@
 use std::fmt;
 
+use seam_core::{ComputerId, ComputerName, Instance};
 use seam_ipc::{
-    Answer, AppReply, AppRequest, AskError, Endpoint, Instance, ServiceReply, ServiceRequest,
-    Status, ask, current_account,
+    Answer, AppReply, AppRequest, AskError, Endpoint, ServiceReply, ServiceRequest, Status, ask,
+    current_account,
 };
 use serde::Serialize;
 
 #[derive(Serialize)]
 struct Report {
     instance: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    this_computer: Option<ThisComputer>,
     app: Condition,
     service: Condition,
+}
+
+#[derive(Serialize)]
+struct ThisComputer {
+    name: ComputerName,
+    id: ComputerId,
 }
 
 #[derive(Serialize)]
@@ -30,10 +39,15 @@ enum Condition {
 pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
     let app = Endpoint::app(instance, &current_account()?);
     let service = Endpoint::service(instance);
-    let (app, service) = tokio::join!(
+    let (app, service, this_computer) = tokio::join!(
         ask(&app, &AppRequest::Status),
-        ask(&service, &ServiceRequest::Status)
+        ask(&service, &ServiceRequest::Status),
+        ask(&app, &AppRequest::ThisComputer)
     );
+    let this_computer = match this_computer.map(|answer| answer.reply) {
+        Ok(AppReply::ThisComputer { name, id }) => Some(ThisComputer { name, id }),
+        _ => None,
+    };
     let app = condition(app, |reply| match reply {
         AppReply::Status(status) => Some(status),
         _ => None,
@@ -41,6 +55,7 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
     let service = condition(service, |ServiceReply::Status(status)| Some(status));
     let report = Report {
         instance: instance.to_string(),
+        this_computer,
         app,
         service,
     };
@@ -48,6 +63,9 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!("App:     {}\nService: {}", report.app, report.service);
+        if let Some(ThisComputer { name, id }) = report.this_computer {
+            println!("Name:    {name}\nKey:     {}", id.start());
+        }
     }
     Ok(())
 }

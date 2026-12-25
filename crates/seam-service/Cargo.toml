@@ -12,11 +12,11 @@ workspace = true
 [dependencies]
 anyhow.workspace = true
 clap.workspace = true
+seam-core.workspace = true
 seam-ipc.workspace = true
 tokio.workspace = true
 windows = { workspace = true, features = [
   "Win32_Foundation",
-  "Win32_System_Com",
-  "Win32_UI_Shell",
+  "Win32_UI_WindowsAndMessaging",
 ] }
 windows-service.workspace = true

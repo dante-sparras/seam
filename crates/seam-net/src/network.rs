@@ -11,7 +11,7 @@ use std::{
 };
 
 use aws_lc_rs::rand::{SecureRandom, SystemRandom};
-use quinn::{RecvStream, SendStream, VarInt};
+use quinn::{Connection, RecvStream, SendStream, VarInt};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::{
@@ -21,15 +21,17 @@ use tokio::{
     time::{Instant, sleep, timeout},
 };
 
+use seam_core::{ComputerId, ComputerName, Permission, Permissions};
+
 use crate::{
     attempt::{Attempt, PairingError, PairingState, TIME_TO_PAIR},
     callers::Callers,
-    computer::{ComputerId, ComputerName},
     discovery::{Discovery, Nearby, Sighting},
     frame::{receive, send},
     identity::Identity,
     links::{Link, Links, Run},
     pairing::{ChannelBinding, Meeting, propose, respond},
+    remote::{RemoteError, RemoteReply, RemoteRequest},
     secure::{Proven, Purpose, SecureEndpoint, prove},
     trust::{Trusted, TrustedComputers},
 };
@@ -42,13 +44,17 @@ const TIME_TO_CONNECT: Duration = Duration::from_secs(3);
 const TIME_TO_GREET: Duration = Duration::from_secs(5);
 const TIME_TO_FIND: Duration = Duration::from_secs(4);
 const TIME_TO_SAY_GOODBYE: Duration = Duration::from_secs(2);
+const TIME_TO_REPLY: Duration = Duration::from_secs(2);
 const PAUSE_BETWEEN_DIALS: Duration = Duration::from_secs(2);
 const SHORTEST_PAUSE: Duration = Duration::from_millis(200);
+
+pub type PermissionLookup = Box<dyn Fn(ComputerId) -> Permissions + Send + Sync>;
 
 pub struct Settings {
     pub folder: PathBuf,
     pub name: ComputerName,
     pub listen: SocketAddr,
+    pub permissions_of: PermissionLookup,
 }
 
 #[derive(Debug, Error)]
@@ -66,6 +72,7 @@ pub struct PairedComputer {
     pub id: ComputerId,
     pub name: ComputerName,
     pub connected: bool,
+    pub may: Permissions,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -76,6 +83,12 @@ struct Decision {
 #[derive(Serialize, Deserialize)]
 struct Greeting {
     run: Run,
+}
+
+#[derive(Serialize, Deserialize)]
+enum Outcome {
+    Refused { known_as: ComputerName },
+    Reply(RemoteReply),
 }
 
 struct State {
@@ -91,6 +104,7 @@ struct Shared {
     run: Run,
     secure: SecureEndpoint,
     discovers: bool,
+    permissions_of: PermissionLookup,
     state: Mutex<State>,
     dial_now: Notify,
     pairing_replaced: Notify,
@@ -126,6 +140,7 @@ impl Network {
             run,
             secure,
             discovers: discovery.is_some(),
+            permissions_of: settings.permissions_of,
             state: Mutex::new(State {
                 trusted,
                 links: Links::default(),
@@ -157,8 +172,36 @@ impl Network {
             id: computer.id,
             name: computer.name.clone(),
             connected: state.links.is_up(computer.id),
+            may: (self.shared.permissions_of)(computer.id),
         };
         state.trusted.all().iter().map(describe).collect()
+    }
+
+    pub fn this_computer(&self) -> (&ComputerName, ComputerId) {
+        (&self.shared.name, self.shared.id)
+    }
+
+    pub async fn ask(
+        &self,
+        computer: ComputerId,
+        request: &RemoteRequest,
+    ) -> Result<RemoteReply, RemoteError> {
+        let connection = self
+            .shared
+            .state()
+            .links
+            .connection_to(computer)
+            .ok_or(RemoteError::NotConnected)?;
+        let exchange = async {
+            let (mut send_half, mut recv) = connection.open_bi().await?;
+            send(&mut send_half, request).await?;
+            receive(&mut recv).await
+        };
+        match timeout(TIME_TO_REPLY, exchange).await {
+            Ok(Ok(Outcome::Reply(reply))) => Ok(reply),
+            Ok(Ok(Outcome::Refused { known_as })) => Err(RemoteError::Refused { known_as }),
+            _ => Err(RemoteError::NoAnswer),
+        }
     }
 
     pub fn wait_to_pair(&self) {
@@ -196,10 +239,6 @@ impl Network {
 
 #[cfg(test)]
 impl Network {
-    pub fn own_id(&self) -> ComputerId {
-        self.shared.id
-    }
-
     pub fn notice(&self, nearby: Nearby) {
         self.shared.state().nearby.insert(nearby.id, nearby);
     }
@@ -465,7 +504,7 @@ impl Shared {
         }
     }
 
-    async fn answer_paired_call(&self, proven: Proven) {
+    async fn answer_paired_call(self: &Arc<Self>, proven: Proven) {
         if !self.state().trusted.contains(proven.id) {
             proven.connection.close(REFUSED, b"not paired");
             return;
@@ -520,9 +559,10 @@ impl Shared {
         }
     }
 
-    fn link(&self, proven: Proven, dialled_by: ComputerId, run_of_the_other: Run) {
+    fn link(self: &Arc<Self>, proven: Proven, dialled_by: ComputerId, run_of_the_other: Run) {
         let address = address_of(&proven);
         let mut state = self.state();
+        let requests = Arc::clone(self).answer_requests(proven.id, proven.connection.clone());
         let link = Link {
             connection: proven.connection,
             dialled_by,
@@ -530,7 +570,38 @@ impl Shared {
         };
         if state.links.add_unless_duplicate(proven.id, link) {
             let _ = state.trusted.reached_at(proven.id, address);
+            tokio::spawn(requests);
         }
+    }
+
+    async fn answer_requests(self: Arc<Self>, from: ComputerId, connection: Connection) {
+        while let Ok((mut send_half, mut recv)) = connection.accept_bi().await {
+            let shared = Arc::clone(&self);
+            tokio::spawn(async move {
+                let answer = async {
+                    let request = receive(&mut recv).await?;
+                    match shared.outcome_of(from, &request) {
+                        Some(outcome) => send(&mut send_half, &outcome).await,
+                        None => Ok(()),
+                    }
+                };
+                timeout(TIME_TO_REPLY, answer).await
+            });
+        }
+    }
+
+    fn outcome_of(&self, from: ComputerId, request: &RemoteRequest) -> Option<Outcome> {
+        let known_as = self.state().trusted.name_of(from)?.clone();
+        if !self.may(from, request.needs()) {
+            return Some(Outcome::Refused { known_as });
+        }
+        Some(Outcome::Reply(match request {
+            RemoteRequest::Check { .. } => RemoteReply::Allowed,
+        }))
+    }
+
+    fn may(&self, from: ComputerId, permission: Permission) -> bool {
+        (self.permissions_of)(from).contains(&permission)
     }
 
     async fn notice_nearby(self: Arc<Self>, mut discovery: Discovery) {

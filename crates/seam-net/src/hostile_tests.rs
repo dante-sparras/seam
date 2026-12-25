@@ -1,5 +1,6 @@
 use std::{net::SocketAddr, time::Duration};
 
+use seam_core::Permissions;
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
 
@@ -47,6 +48,7 @@ fn computer(folder: &TempDir, name: &str) -> Network {
         folder: folder.path().to_owned(),
         name: name.parse().unwrap(),
         listen: loopback(),
+        permissions_of: Box::new(|_| Permissions::new()),
     })
     .unwrap()
 }
@@ -129,7 +131,7 @@ async fn a_faster_impostor_does_not_keep_paired_computers_apart() {
     laptop.answer_pairing(&code, true);
     let up = |network: &Network| network.computers().iter().any(|other| other.connected);
     until("a link", QUICKLY, || up(&desktop) && up(&laptop)).await;
-    let id = laptop.own_id();
+    let id = laptop.this_computer().1;
     drop(laptop);
 
     let impostors = [computer(&folders[0], "x"), computer(&folders[0], "y")];

@@ -51,3 +51,67 @@ function Remove-AppData([string[]] $Instances) {
         if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
     }
 }
+
+function Get-FreePort {
+    $socket = [Net.Sockets.UdpClient]::new([Net.IPEndPoint]::new([Net.IPAddress]::Loopback, 0))
+    try { $socket.Client.LocalEndPoint.Port } finally { $socket.Dispose() }
+}
+
+function Get-Connections([string] $Copy) {
+    $computers = @(& $seam computers --json --instance $Copy | ConvertFrom-Json)
+    ($computers | ForEach-Object { "$($_.name)=$($_.connected)" }) -join ','
+}
+
+function Start-Pair([string] $Copy, [string[]] $Arguments) {
+    $start = [Diagnostics.ProcessStartInfo]::new($seam)
+    foreach ($argument in @('pair', '--instance', $Copy) + $Arguments) { $start.ArgumentList.Add($argument) }
+    $start.RedirectStandardInput = $true
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $started.Add($process)
+    $process
+}
+
+function Read-Step([Diagnostics.Process] $Process, [string] $State) {
+    while ($true) {
+        $line = $Process.StandardOutput.ReadLineAsync()
+        if (-not $line.Wait(15000)) { throw "seam pair did not reach '$State' in time." }
+        if ($null -eq $line.Result) { throw "seam pair ended before '$State': $($Process.StandardError.ReadToEnd())" }
+        $step = $line.Result | ConvertFrom-Json
+        if ($step.state -eq $State) { return $step }
+        if ($step.state -eq 'failed') { throw "seam pair failed before '$State': $($step.reason)" }
+    }
+}
+
+function Read-Until([Diagnostics.Process] $Process, [string] $Text) {
+    $seen = ''
+    $character = [char[]]::new(1)
+    while (-not $seen.EndsWith($Text)) {
+        $read = $Process.StandardOutput.ReadAsync($character, 0, 1)
+        if (-not $read.Wait(15000) -or $read.Result -eq 0) { throw "seam pair did not show '$Text', only '$seen'." }
+        $seen += $character[0]
+    }
+    $seen
+}
+
+function Wait-Exit([Diagnostics.Process] $Process) {
+    if (-not $Process.WaitForExit(15000)) { throw 'seam pair did not end.' }
+    $Process.ExitCode
+}
+
+function Connect-Copies([string] $Caller, [string] $Waiter, [string] $WaiterAddress) {
+    $waiting = Start-Pair $Waiter @('--json')
+    $null = Read-Step $waiting 'waiting'
+    $calling = Start-Pair $Caller @($WaiterAddress, '--json')
+    foreach ($side in @($calling, $waiting)) {
+        $null = Read-Step $side 'compare'
+        $side.StandardInput.WriteLine('yes')
+    }
+    foreach ($side in @($calling, $waiting)) {
+        if ((Wait-Exit $side) -ne 0) { throw "$Caller and $Waiter did not pair." }
+    }
+    Wait-Until "$Caller and $Waiter paired and connected" {
+        (Get-Connections $Caller) -eq "$Waiter=True" -and (Get-Connections $Waiter) -eq "$Caller=True"
+    }
+}

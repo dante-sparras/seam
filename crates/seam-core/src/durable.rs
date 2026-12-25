@@ -4,7 +4,7 @@ use std::{
     path::Path,
 };
 
-pub fn replace(file: &Path, contents: &[u8]) -> io::Result<()> {
+pub fn replace_file(file: &Path, contents: &[u8]) -> io::Result<()> {
     let unfinished = file.with_extension("unfinished");
     let mut writer = File::create(&unfinished)?;
     writer.write_all(contents)?;

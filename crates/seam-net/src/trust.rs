@@ -4,12 +4,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use seam_core::{ComputerId, ComputerName, replace_file};
 use serde::{Deserialize, Serialize};
-
-use crate::{
-    computer::{ComputerId, ComputerName},
-    durable,
-};
 
 const FILE: &str = "paired.json";
 const MOST_ADDRESSES: usize = 8;
@@ -41,7 +37,12 @@ impl TrustedComputers {
     }
 
     pub fn contains(&self, id: ComputerId) -> bool {
-        self.computers.iter().any(|computer| computer.id == id)
+        self.name_of(id).is_some()
+    }
+
+    pub fn name_of(&self, id: ComputerId) -> Option<&ComputerName> {
+        let mut computers = self.computers.iter();
+        Some(&computers.find(|computer| computer.id == id)?.name)
     }
 
     pub fn trust(&mut self, computer: Trusted) -> io::Result<()> {
@@ -65,7 +66,7 @@ impl TrustedComputers {
     }
 
     fn replace(&mut self, computers: Vec<Trusted>) -> io::Result<()> {
-        durable::replace(&self.file, &serde_json::to_vec_pretty(&computers)?)?;
+        replace_file(&self.file, &serde_json::to_vec_pretty(&computers)?)?;
         self.computers = computers;
         Ok(())
     }

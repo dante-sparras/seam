@@ -1,15 +1,23 @@
 #![allow(clippy::unwrap_used)]
 
-use std::{net::SocketAddr, time::Duration};
+use std::{
+    net::SocketAddr,
+    sync::{Arc, Mutex},
+    time::Duration,
+};
 
-use seam_net::{Network, PairingState, Settings};
+use seam_core::{Permission, Permissions};
+use seam_net::{Network, PairingState, RemoteError, RemoteReply, RemoteRequest, Settings};
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
 
 const LOOPBACK: &str = "127.0.0.1:0";
 const LONG_ENOUGH_TO_DIAL_TWICE: Duration = Duration::from_secs(5);
 
+type Allowed = Arc<Mutex<Permissions>>;
+
 struct Computer {
+    allowed: Allowed,
     folder: TempDir,
     name: &'static str,
     network: Network,
@@ -18,8 +26,17 @@ struct Computer {
 impl Computer {
     fn new(name: &'static str) -> Self {
         let folder = tempfile::tempdir().unwrap();
-        let network = start(&folder, name, LOOPBACK);
+        let allowed = Allowed::default();
+        let network = Network::start(Settings {
+            permissions_of: {
+                let allowed = Arc::clone(&allowed);
+                Box::new(move |_| allowed.lock().unwrap().clone())
+            },
+            ..settings(&folder, name, LOOPBACK)
+        })
+        .unwrap();
         Self {
+            allowed,
             folder,
             name,
             network,
@@ -33,6 +50,7 @@ impl Computer {
 
     fn restart_at(self, address: &str) -> Self {
         let Self {
+            allowed,
             folder,
             name,
             network,
@@ -40,6 +58,7 @@ impl Computer {
         drop(network);
         let network = start_when_free(&folder, name, address);
         Self {
+            allowed,
             folder,
             name,
             network,
@@ -113,6 +132,7 @@ fn settings(folder: &TempDir, name: &str, address: &str) -> Settings {
         folder: folder.path().to_owned(),
         name: name.parse().unwrap(),
         listen: address.parse().unwrap(),
+        permissions_of: Box::new(|_| Permissions::new()),
     }
 }
 
@@ -270,11 +290,15 @@ async fn a_computer_that_forgot_the_pairing_refuses_the_one_that_remembers_it() 
     let address = laptop.address().to_string();
 
     let Computer {
-        folder, network, ..
+        allowed,
+        folder,
+        network,
+        ..
     } = laptop;
     drop(network);
     std::fs::remove_file(folder.path().join("paired.json")).unwrap();
     let laptop = Computer {
+        allowed,
         network: start_when_free(&folder, "laptop", &address),
         folder,
         name: "laptop",
@@ -331,4 +355,85 @@ async fn an_answer_about_an_older_code_counts_for_nothing() {
     ));
     assert_eq!(desktop.connected(), []);
     assert_eq!(laptop.connected(), []);
+}
+
+fn refused(known_as: &str) -> Result<RemoteReply, RemoteError> {
+    Err(RemoteError::Refused {
+        known_as: known_as.parse().unwrap(),
+    })
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_paired_computer_may_do_only_what_the_other_allows_right_now() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+    let laptop_id = laptop.network.this_computer().1;
+    let ask = async |permission| {
+        let request = RemoteRequest::Check { permission };
+        desktop.network.ask(laptop_id, &request).await
+    };
+
+    assert_eq!(ask(Permission::See).await, refused("desktop"));
+    laptop.allowed.lock().unwrap().insert(Permission::See);
+    assert_eq!(ask(Permission::See).await, Ok(RemoteReply::Allowed));
+    assert_eq!(ask(Permission::Control).await, refused("desktop"));
+    laptop.allowed.lock().unwrap().clear();
+    assert_eq!(ask(Permission::See).await, refused("desktop"));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn being_allowed_does_not_work_the_other_way_around() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+    laptop.allowed.lock().unwrap().insert(Permission::See);
+
+    let request = RemoteRequest::Check {
+        permission: Permission::See,
+    };
+    let desktop_id = desktop.network.this_computer().1;
+
+    assert_eq!(
+        laptop.network.ask(desktop_id, &request).await,
+        refused("laptop")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_renamed_computer_is_told_the_name_the_other_still_uses() {
+    let (mut desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+    desktop.name = "renamed";
+    let desktop = desktop.restart();
+    desktop.until_connected_to("laptop").await;
+
+    let request = RemoteRequest::Check {
+        permission: Permission::See,
+    };
+    let laptop_id = laptop.network.this_computer().1;
+
+    assert_eq!(
+        desktop.network.ask(laptop_id, &request).await,
+        refused("desktop")
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_is_gone_is_not_connected() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+    let laptop_id = desktop.network.computers()[0].id;
+    drop(laptop);
+    until("the end of the link", || {
+        (desktop.connected() == [("laptop".to_owned(), false)]).then_some(())
+    })
+    .await;
+
+    let request = RemoteRequest::Check {
+        permission: Permission::See,
+    };
+
+    assert_eq!(
+        desktop.network.ask(laptop_id, &request).await,
+        Err(RemoteError::NotConnected)
+    );
 }

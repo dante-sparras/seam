@@ -2,7 +2,7 @@
 
 Seam replaces Synergy for daily use on Windows 11, and lets agents see and control the same computers. The [glossary](GLOSSARY.md) defines the terms.
 
-So far `seam status`, pairing and the connection between paired computers are built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
+So far `seam status`, pairing, the connection between paired computers and permissions are built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
 
 ## Scope
 
@@ -51,7 +51,9 @@ The CLI is the main interface, with JSON output on every command. An MCP server 
 ### Permissions
 
 - The controlled computer decides, for each paired computer: see, control, and reach the secure desktop. All three start off.
-- Changing a permission needs an administrator's approval on the controlled computer. Permissions are stored outside the config file, where a normal program cannot change them.
+- Changing a permission needs an administrator's approval on the controlled computer. Permissions are stored outside the config file, in a part of the registry that only administrators can change. `seam allow` and `seam deny` ask for the approval, and a change applies at once.
+- After the Windows prompt, `seam allow` asks its own question, which names the computer, the permissions and the start of the computer's key. The Windows prompt cannot show those, and a normal program cannot answer the question.
+- A refusal says which permission is missing, on which computer, and what to run there.
 - Once allowed, an agent is not asked again for each action.
 - Any program running as the signed-in user on an allowed computer can act as an agent ([0006](adr/0006-each-computer-grants-permissions-and-agent-names-prove-nothing.md)).
 - A visible sign shows while an agent is in control. The stop hotkey ends it at once.
