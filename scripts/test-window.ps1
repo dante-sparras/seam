@@ -11,6 +11,8 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
+. (Join-Path $PSScriptRoot 'report.ps1')
+
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 $references = 'System.Windows.Forms', 'System.Drawing.Primitives', 'System.ComponentModel.Primitives', 'System.Windows.Forms.Primitives'
 Add-Type -ReferencedAssemblies $references -TypeDefinition @'
@@ -42,9 +44,7 @@ $script:key = ''
 $script:firstLine = 0
 $write = {
     $state = @{ clicks = $script:clicks; text = $note.Text; key = $script:key; firstLine = $list.TopIndex; handle = [long] $form.Handle; saveHandle = [long] $save.Handle }
-    $unfinished = "$Report.unfinished"
-    Set-Content -LiteralPath $unfinished -Value ($state | ConvertTo-Json -Compress)
-    Move-Item -LiteralPath $unfinished -Destination $Report -Force
+    Write-Report $Report $state
 }
 $save.add_Click({ $script:clicks++; & $write })
 $note.add_TextChanged($write)

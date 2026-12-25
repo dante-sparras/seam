@@ -7,6 +7,7 @@ Set-StrictMode -Version Latest
 
 . (Join-Path $PSScriptRoot 'driving.ps1')
 . (Join-Path $PSScriptRoot 'display.ps1')
+. (Join-Path $PSScriptRoot 'report.ps1')
 & (Join-Path $PSScriptRoot 'fetch-cua-driver.ps1') -To (Join-Path $programs 'cua-driver')
 
 $desktop = "drive-$PID-desktop"
@@ -27,7 +28,7 @@ function Open-TestWindow([string] $Name, [int] $Left) {
     [pscustomobject]@{ Title = $title; Report = $report }
 }
 
-function Get-Report($Window) { Get-Content -LiteralPath $Window.Report -Raw | ConvertFrom-Json }
+function Get-Report($Window) { Read-Report $Window.Report }
 
 function Get-ElementId([string[]] $Tree, [string] $Name) {
     $row = @($Tree -match "- \[s[0-9a-f]+:\d+\] \w+ `"$Name`"")
