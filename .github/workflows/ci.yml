@@ -17,15 +17,19 @@ concurrency:
 jobs:
   check:
     name: check
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    runs-on: windows-2025
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0
       - name: Run scripts/check.ps1
         shell: pwsh
         run: ./scripts/check.ps1
+      - name: Drive two copies with the service installed as SYSTEM
+        shell: pwsh
+        run: ./scripts/drive-status.ps1 -InstalledService
 
   conventional:
     name: conventional

@@ -1,6 +1,6 @@
 # Seam
 
-One mouse and keyboard across Windows computers, for a person and their agents. There is no app code yet.
+One mouse and keyboard across Windows computers, for a person and their agents.
 
 - Before you build or change a feature, read [the v1 spec](wiki/spec.md). It sets the scope, the behavior and the milestones.
 - Before you name something, use the words in [the glossary](wiki/GLOSSARY.md).
@@ -9,12 +9,19 @@ One mouse and keyboard across Windows computers, for a person and their agents. 
 
 ## Stack
 
-Rust, for Windows 11. The first change that adds code also:
+Rust, for Windows 11, on the toolchain in `rust-toolchain.toml`.
 
-- Adds its format, lint and test commands to `scripts/check.ps1`, each as a step with a fix in `$fixes`. CI runs every step.
-- Adds `cargo` to `.github/dependabot.yml`, with the `chore` prefix the other entry uses.
-- Adds its build output to `.gitignore`.
-- Replaces this list with the project structure.
+```text
+crates/
+├── seam-ipc/       # how the programs on one computer talk: names, messages, named pipes
+├── seam-cli/       # seam.exe, what people and agents run
+├── seam-app/       # runs as the signed-in person
+└── seam-service/   # runs as SYSTEM, and does only what the app cannot
+```
+
+- Every program takes `--instance <name>`, so test copies stay apart from the person's own Seam. Always pass your own name when you start one.
+- Run the service with `seam-service console`. `seam-service install` adds a real SYSTEM service, so run it only in CI or a virtual machine.
+- Unsafe code is denied by default. Keep it in small modules that wrap Win32, such as `crates/seam-ipc/src/win32.rs`.
 
 ## Before you finish
 

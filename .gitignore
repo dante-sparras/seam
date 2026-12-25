@@ -18,3 +18,5 @@ desktop.ini
 .claude/worktrees/
 CLAUDE.local.md
 AGENTS.override.md
+
+/target/
