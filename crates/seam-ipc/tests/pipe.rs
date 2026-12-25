@@ -6,6 +6,7 @@ use seam_ipc::{
     AskError, BindError, Endpoint, Instance, InvalidInstance, Listener, Reply, Request, Status,
     ask, current_account,
 };
+use tokio::net::windows::named_pipe::ServerOptions;
 
 fn instance(test: &str) -> Instance {
     format!("{test}-{}", std::process::id()).parse().unwrap()
@@ -100,4 +101,16 @@ fn an_instance_name_cannot_reach_outside_its_own_folder_or_pipe() {
         assert_eq!(name.parse::<Instance>(), Err(InvalidInstance), "{name:?}");
     }
     assert_eq!("test-2".parse::<Instance>().unwrap().to_string(), "test-2");
+}
+
+#[tokio::test]
+async fn a_program_that_never_answers_is_not_mistaken_for_one_that_is_not_running() {
+    let instance = instance("mute");
+    let _mute = ServerOptions::new().create(pipe_path(&instance)).unwrap();
+
+    let error = ask(&Endpoint::service(&instance), &Request::Status)
+        .await
+        .unwrap_err();
+
+    assert!(matches!(error, AskError::TimedOut), "{error:?}");
 }

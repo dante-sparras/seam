@@ -32,18 +32,40 @@ impl fmt::Display for Instance {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Endpoint(String);
+pub struct Endpoint {
+    name_only_administrators_can_take: Option<String>,
+    name_anyone_can_take: String,
+}
 
 impl Endpoint {
     pub fn app(instance: &Instance, person: &Account) -> Self {
-        Self(format!(r"\\.\pipe\seam.{instance}.app.{person}"))
+        Self {
+            name_only_administrators_can_take: None,
+            name_anyone_can_take: format!(r"\\.\pipe\seam.{instance}.app.{person}"),
+        }
     }
 
     pub fn service(instance: &Instance) -> Self {
-        Self(format!(r"\\.\pipe\seam.{instance}.service"))
+        let name = format!("seam.{instance}.service");
+        Self {
+            name_only_administrators_can_take: Some(format!(
+                r"\\.\pipe\ProtectedPrefix\Administrators\{name}"
+            )),
+            name_anyone_can_take: format!(r"\\.\pipe\{name}"),
+        }
     }
 
-    pub(crate) fn path(&self) -> &str {
-        &self.0
+    pub(crate) fn path_to_listen_on(&self, account: &Account) -> &str {
+        match &self.name_only_administrators_can_take {
+            Some(path) if account.is_system() => path,
+            _ => &self.name_anyone_can_take,
+        }
+    }
+
+    pub(crate) fn paths_to_try(&self) -> impl Iterator<Item = &str> {
+        self.name_only_administrators_can_take
+            .iter()
+            .chain([&self.name_anyone_can_take])
+            .map(String::as_str)
     }
 }

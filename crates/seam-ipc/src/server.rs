@@ -2,7 +2,7 @@ use std::{io, sync::Arc, time::Duration};
 
 use thiserror::Error;
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::{AsyncReadExt, BufReader},
     net::windows::named_pipe::{NamedPipeServer, ServerOptions},
     task::JoinSet,
     time::{sleep, timeout},
@@ -11,7 +11,7 @@ use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY};
 
 use crate::{
     instance::Endpoint,
-    message::{LONGEST_MESSAGE, Reply, Request},
+    message::{Reply, Request, receive, send},
     win32::{create_pipe, current_account},
 };
 
@@ -34,11 +34,12 @@ pub struct Listener {
 impl Listener {
     pub fn bind(endpoint: &Endpoint) -> Result<Self, BindError> {
         let owner = current_account()?;
+        let path = endpoint.path_to_listen_on(&owner);
         let mut options = ServerOptions::new();
         options.reject_remote_clients(true);
 
         options.first_pipe_instance(true);
-        let first = create_pipe(endpoint.path(), &owner, &options).map_err(|error| {
+        let first = create_pipe(path, &owner, &options).map_err(|error| {
             let taken = [ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY].map(|code| code.0 as i32);
             match error.raw_os_error() {
                 Some(code) if taken.contains(&code) => BindError::AlreadyRunning,
@@ -49,7 +50,7 @@ impl Listener {
         options.first_pipe_instance(false);
         let mut pipes = vec![first];
         while pipes.len() < CALLERS_AT_ONCE {
-            pipes.push(create_pipe(endpoint.path(), &owner, &options)?);
+            pipes.push(create_pipe(path, &owner, &options)?);
         }
         Ok(Self { pipes })
     }
@@ -89,16 +90,8 @@ where
     H: Fn(Request) -> Reply,
 {
     let mut pipe = BufReader::new(pipe);
-    let mut line = Vec::new();
-    (&mut pipe)
-        .take(LONGEST_MESSAGE)
-        .read_until(b'\n', &mut line)
-        .await?;
-    let request = serde_json::from_slice(&line)?;
-    let mut reply = serde_json::to_vec(&handler(request))?;
-    reply.push(b'\n');
-    pipe.write_all(&reply).await?;
-    pipe.flush().await?;
+    let request = receive(&mut pipe).await?;
+    send(&mut pipe, &handler(request)).await?;
     let _ = pipe.read(&mut [0]).await;
     Ok(())
 }

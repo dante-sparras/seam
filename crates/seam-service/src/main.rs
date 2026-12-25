@@ -1,3 +1,4 @@
+mod failure;
 mod program_files;
 mod registration;
 mod windows_service_host;
@@ -34,7 +35,7 @@ fn main() -> anyhow::Result<()> {
         Command::Install => registration::install(&instance),
         Command::Uninstall => registration::uninstall(&instance),
         Command::Console => run_until(&instance, std::future::pending(), || Ok(())),
-        Command::Run => windows_service_host::run(),
+        Command::Run => windows_service_host::run(&instance),
     }
 }
 

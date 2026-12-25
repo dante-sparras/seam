@@ -2,7 +2,7 @@ use std::{io, time::Duration};
 
 use thiserror::Error;
 use tokio::{
-    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
+    io::BufReader,
     net::windows::named_pipe::NamedPipeClient,
     time::{sleep, timeout},
 };
@@ -10,7 +10,7 @@ use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY};
 
 use crate::{
     instance::Endpoint,
-    message::{LONGEST_MESSAGE, Reply, Request},
+    message::{Reply, Request, receive, send},
     win32::{Account, connect, current_account, owner_of},
 };
 
@@ -31,8 +31,6 @@ pub enum AskError {
     Impostor(Account),
     #[error("no answer within {} seconds", TIME_TO_ANSWER.as_secs())]
     TimedOut,
-    #[error("an answer that is not understood: {0}")]
-    Garbled(#[from] serde_json::Error),
     #[error(transparent)]
     Io(#[from] io::Error),
 }
@@ -51,29 +49,32 @@ async fn exchange(endpoint: &Endpoint, request: &Request) -> Result<Answer, AskE
     }
 
     let mut pipe = BufReader::new(pipe);
-    let mut line = serde_json::to_vec(request)?;
-    line.push(b'\n');
-    pipe.write_all(&line).await?;
-    line.clear();
-    (&mut pipe)
-        .take(LONGEST_MESSAGE)
-        .read_until(b'\n', &mut line)
-        .await?;
-    let reply = serde_json::from_slice(&line)?;
+    send(&mut pipe, request).await?;
+    let reply = receive(&mut pipe).await?;
     Ok(Answer { reply, from })
 }
 
 async fn connect_when_free(endpoint: &Endpoint) -> Result<NamedPipeClient, AskError> {
     loop {
-        match connect(endpoint.path()) {
-            Ok(pipe) => return Ok(pipe),
-            Err(error) if is(&error, ERROR_FILE_NOT_FOUND.0) => return Err(AskError::NotRunning),
-            Err(error) if is(&error, ERROR_PIPE_BUSY.0) => sleep(BUSY_PAUSE).await,
-            Err(error) => return Err(error.into()),
+        let mut busy = false;
+        for path in endpoint.paths_to_try() {
+            match connect(path) {
+                Ok(pipe) => return Ok(pipe),
+                Err(error) if has_code(&error, ERROR_FILE_NOT_FOUND.0) => {}
+                Err(error) if has_code(&error, ERROR_PIPE_BUSY.0) => {
+                    busy = true;
+                    break;
+                }
+                Err(error) => return Err(error.into()),
+            }
         }
+        if !busy {
+            return Err(AskError::NotRunning);
+        }
+        sleep(BUSY_PAUSE).await;
     }
 }
 
-fn is(error: &io::Error, code: u32) -> bool {
+fn has_code(error: &io::Error, code: u32) -> bool {
     error.raw_os_error() == Some(code as i32)
 }

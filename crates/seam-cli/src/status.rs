@@ -6,21 +6,22 @@ use serde::Serialize;
 #[derive(Serialize)]
 struct Report {
     instance: String,
-    app: Program,
-    service: Program,
+    app: Condition,
+    service: Condition,
 }
 
-#[derive(Default, Serialize)]
-struct Program {
-    running: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    version: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pid: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    as_system: Option<bool>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    problem: Option<String>,
+#[derive(Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+enum Condition {
+    Running {
+        version: String,
+        pid: u32,
+        as_system: bool,
+    },
+    NotRunning,
+    Unknown {
+        problem: String,
+    },
 }
 
 pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
@@ -40,39 +41,36 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn look_at(endpoint: &Endpoint) -> Program {
+async fn look_at(endpoint: &Endpoint) -> Condition {
     match ask(endpoint, &Request::Status).await {
         Ok(answer) => {
             let Reply::Status(status) = answer.reply;
-            Program {
-                running: true,
-                version: Some(status.version),
-                pid: Some(status.pid),
-                as_system: Some(answer.from.is_system()),
-                problem: None,
+            Condition::Running {
+                version: status.version,
+                pid: status.pid,
+                as_system: answer.from.is_system(),
             }
         }
-        Err(AskError::NotRunning) => Program::default(),
-        Err(error) => Program {
-            problem: Some(error.to_string()),
-            ..Program::default()
+        Err(AskError::NotRunning) => Condition::NotRunning,
+        Err(error) => Condition::Unknown {
+            problem: error.to_string(),
         },
     }
 }
 
-impl fmt::Display for Program {
+impl fmt::Display for Condition {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match (&self.problem, &self.version, self.pid) {
-            (Some(problem), _, _) => write!(f, "not usable: {problem}"),
-            (None, Some(version), Some(pid)) => {
-                let account = if self.as_system == Some(true) {
-                    "SYSTEM"
-                } else {
-                    "you"
-                };
+        match self {
+            Self::Running {
+                version,
+                pid,
+                as_system,
+            } => {
+                let account = if *as_system { "SYSTEM" } else { "you" };
                 write!(f, "running, version {version}, process {pid}, as {account}")
             }
-            _ => f.write_str("not running"),
+            Self::NotRunning => f.write_str("not running"),
+            Self::Unknown { problem } => write!(f, "unknown: {problem}"),
         }
     }
 }
