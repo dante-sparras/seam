@@ -2,7 +2,7 @@ use std::{collections::HashMap, time::Duration};
 
 use quinn::{Connection, VarInt};
 use serde::{Deserialize, Serialize};
-use tokio::time::sleep;
+use tokio::time::timeout;
 
 use seam_core::ComputerId;
 
@@ -11,8 +11,9 @@ const LONGEST_REQUEST: Duration = Duration::from_secs(30);
 const REPLACED: VarInt = VarInt::from_u32(2);
 
 async fn close_once_unused(connection: Connection) {
-    sleep(LONGEST_REQUEST).await;
-    connection.close(REPLACED, b"another link is used");
+    if timeout(LONGEST_REQUEST, connection.closed()).await.is_err() {
+        connection.close(REPLACED, b"another link is used");
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]

@@ -1,8 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
 use std::{
-    net::SocketAddr,
-    sync::{Arc, Mutex},
+    net::{SocketAddr, UdpSocket},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU16, Ordering},
+    },
     time::Duration,
 };
 
@@ -14,7 +17,9 @@ use seam_net::{
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
 
-const LOOPBACK: &str = "127.0.0.1:0";
+const TIME_FOR_QUIC_TO_LET_GO_OF_THE_PORT: Duration = Duration::from_secs(10);
+const FIRST_PORT: u16 = 20_000;
+const PORTS_PER_RUN: u16 = 200;
 const LONG_ENOUGH_TO_DIAL_TWICE: Duration = Duration::from_secs(5);
 
 type Allowed = Arc<Mutex<Permissions>>;
@@ -65,7 +70,7 @@ impl Computer {
         let allowed = Allowed::default();
         let network = Network::start(Settings {
             this_computer: Box::new(Pretend(Arc::clone(&allowed))),
-            ..settings(&folder, name, LOOPBACK)
+            ..settings(&folder, name, &own_address())
         })
         .unwrap();
         Self {
@@ -146,18 +151,30 @@ impl Computer {
     }
 }
 
-fn start(folder: &TempDir, name: &str, address: &str) -> Network {
-    Network::start(settings(folder, name, address)).unwrap()
+fn own_address() -> String {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let run = (std::process::id() % 100) as u16;
+    loop {
+        let port = FIRST_PORT + run * PORTS_PER_RUN + NEXT.fetch_add(1, Ordering::Relaxed);
+        let address = format!("127.0.0.1:{port}");
+        if UdpSocket::bind(&address).is_ok() {
+            return address;
+        }
+    }
 }
 
 fn start_when_free(folder: &TempDir, name: &str, address: &str) -> Network {
-    for _ in 0..100 {
-        if let Ok(network) = Network::start(settings(folder, name, address)) {
-            return network;
+    let asked = std::time::Instant::now();
+    loop {
+        match Network::start(settings(folder, name, address)) {
+            Ok(network) => return network,
+            Err(error) => assert!(
+                asked.elapsed() < TIME_FOR_QUIC_TO_LET_GO_OF_THE_PORT,
+                "{error}"
+            ),
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    start(folder, name, address)
 }
 
 fn settings(folder: &TempDir, name: &str, address: &str) -> Settings {
@@ -206,7 +223,7 @@ async fn a_computer_that_moved_is_found_by_the_one_that_did_not() {
     let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
     pair(&desktop, &laptop).await;
 
-    let laptop = laptop.restart_at(LOOPBACK);
+    let laptop = laptop.restart_at(&own_address());
 
     laptop.until_connected_to("desktop").await;
     desktop.until_connected_to("laptop").await;
@@ -273,7 +290,7 @@ async fn a_yes_that_never_arrives_pairs_neither() {
     desktop.answer(true).await;
     sleep(Duration::from_millis(100)).await;
 
-    let desktop = desktop.restart_at(LOOPBACK);
+    let desktop = desktop.restart_at(&own_address());
     laptop
         .network
         .answer_pairing(&laptop.code_or_nothing(), true);
