@@ -19,10 +19,10 @@ $agentBefore = $env:SEAM_AGENT
 $env:SEAM_AGENT = 'Claude'
 $onLaptop = @('--on', $laptop, '--instance', $desktop)
 
-function Open-TestWindow([string] $Name, [int] $Left) {
+function Open-TestWindow([string] $Name, [int] $Left, [int] $Top = 80) {
     $title = "Seam test $PID $Name"
     $report = Join-Path $folder "$Name.json"
-    $arguments = @('-NoProfile', '-File', "`"$(Join-Path $PSScriptRoot 'test-window.ps1')`"", '-Title', "`"$title`"", '-Report', "`"$report`"", '-Left', $Left, '-Top', 80, '-Seconds', 120)
+    $arguments = @('-NoProfile', '-File', "`"$(Join-Path $PSScriptRoot 'test-window.ps1')`"", '-Title', "`"$title`"", '-Report', "`"$report`"", '-Left', $Left, '-Top', $Top, '-Seconds', 120)
     $null = Start-Program 'pwsh' $arguments
     $null = Wait-Until "test window $Name open" { Test-Path -LiteralPath $report } -Seconds 20
     [pscustomobject]@{ Title = $title; Report = $report }
@@ -113,7 +113,7 @@ try {
 
         if ($env:CI) {
             Set-Display 1920 1080 150
-            $scaled = Open-TestWindow 'scaled' 1300
+            $scaled = Open-TestWindow 'scaled' 60 400
             Assert-Works 'Claude' $scaled 'at 150%'
             & $seam screenshot @onLaptop --to (Join-Path $PSScriptRoot '../target/agents-at-work.png')
         }
