@@ -115,6 +115,10 @@ try {
             Set-Display 1920 1080 150
             $scaled = Open-TestWindow 'scaled' 60 400
             Assert-Works 'Claude' $scaled 'at 150%'
+            $env:SEAM_AGENT = 'Newcomer'
+            $listed = (& $seam windows @onLaptop --json | ConvertFrom-Json).windows | Where-Object title -EQ $scaled.Title
+            $tree = & $seam elements @onLaptop --window $listed.id
+            $null = & $seam click @onLaptop --element (Get-ElementId $tree 'Save')
             & $seam screenshot @onLaptop --to (Join-Path $PSScriptRoot '../target/agents-at-work.png')
         }
         else { Write-Output 'skip  a scaled monitor, because only CI may change the display' }
