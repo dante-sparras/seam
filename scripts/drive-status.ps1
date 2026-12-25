@@ -126,3 +126,4 @@ finally {
     }
     foreach ($copy in @($installed)) { & $service uninstall --instance $copy }
 }
+exit 0
