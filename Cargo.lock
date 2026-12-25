@@ -627,6 +627,7 @@ dependencies = [
  "anyhow",
  "clap",
  "seam-ipc",
+ "seam-net",
  "tokio",
 ]
 

@@ -3,7 +3,10 @@ use std::{
     fs, io,
     net::{IpAddr, SocketAddr},
     path::PathBuf,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicBool, Ordering},
+    },
     time::Duration,
 };
 
@@ -233,8 +236,15 @@ impl Network {
         self.shared.state().attempt.state.clone()
     }
 
-    pub fn answer_pairing(&self, codes_match: bool) {
-        if let Some(answer) = self.shared.state().attempt.answer.take() {
+    pub fn answer_pairing(&self, about: &str, codes_match: bool) {
+        let attempt = &mut self.shared.state().attempt;
+        let shown = match &attempt.state {
+            PairingState::Compare { code, .. } => code.to_string(),
+            _ => return,
+        };
+        if shown == about
+            && let Some(answer) = attempt.answer.take()
+        {
             let _ = answer.send(codes_match);
         }
     }
@@ -377,6 +387,7 @@ impl Shared {
             };
         }
 
+        let refused_here = AtomicBool::new(false);
         let there = async {
             let decision: Decision = receive(&mut recv)
                 .await
@@ -389,6 +400,7 @@ impl Shared {
         };
         let here = async {
             let codes_match = (&mut answered).await.map_err(|_| PairingError::Stopped)?;
+            refused_here.store(!codes_match, Ordering::Relaxed);
             send(&mut send_half, &Decision { codes_match })
                 .await
                 .map_err(|_| PairingError::Stopped)?;
@@ -400,7 +412,13 @@ impl Shared {
                 Err(PairingError::RefusedHere)
             }
         };
-        tokio::try_join!(there, here)?;
+        tokio::try_join!(there, here).map_err(|error| {
+            if refused_here.load(Ordering::Relaxed) {
+                PairingError::RefusedHere
+            } else {
+                error
+            }
+        })?;
 
         self.state()
             .trusted

@@ -16,6 +16,7 @@ desktop.ini
 
 .claude/settings.local.json
 .claude/worktrees/
+.serena/
 CLAUDE.local.md
 AGENTS.override.md
 

@@ -2,7 +2,7 @@
 
 Seam replaces Synergy for daily use on Windows 11, and lets agents see and control the same computers. The [glossary](GLOSSARY.md) defines the terms.
 
-So far only `seam status` is built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
+So far `seam status`, pairing and the connection between paired computers are built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
 
 ## Scope
 
@@ -59,7 +59,9 @@ The CLI is the main interface, with JSON output on every command. An MCP server 
 
 ## Pairing and network
 
-Two computers are paired once by comparing a short code on both screens. After that they connect directly over an encrypted connection and check each other's identity every time. They find each other on the local network, or connect to a typed address, such as one on a VPN.
+Two computers are paired once by comparing a short code on both screens. After that they connect directly over an encrypted connection and check each other's identity every time. They find each other on the local network, or connect to a typed address, such as one on a VPN. If the codes differ on the two screens, someone is in between, and the person says no.
+
+A computer waits to be paired only while the person asks it to, for at most two minutes.
 
 ## Config
 
@@ -96,4 +98,5 @@ v1 is done when both are true:
 ## Open questions
 
 - Which keys are the default stop hotkey? Settle before the stop hotkey is built.
+- What answers other computers while nobody is signed in? The connection lives in the app, which runs only while the person is signed in. Settle in milestone 2.
 - How does background control reach windows run as administrator? cua-driver cannot when it runs as a normal user. Settle in milestone 2.

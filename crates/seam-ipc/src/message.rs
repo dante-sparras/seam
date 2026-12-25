@@ -5,16 +5,74 @@ use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWr
 
 const LONGEST_MESSAGE: u64 = 64 * 1024;
 
+pub trait Program {
+    type Request: Serialize + DeserializeOwned + Send + Sync;
+    type Reply: Serialize + DeserializeOwned + Send + Sync;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum App {}
+
+impl Program for App {
+    type Request = AppRequest;
+    type Reply = AppReply;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Service {}
+
+impl Program for Service {
+    type Request = ServiceRequest;
+    type Reply = ServiceReply;
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Request {
+pub enum AppRequest {
+    Status,
+    Computers,
+    WaitToPair,
+    PairWith { computer: String },
+    Pairing,
+    AnswerPairing { code: String, codes_match: bool },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AppReply {
+    Status(Status),
+    Computers(Vec<Computer>),
+    Pairing(Pairing),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ServiceRequest {
     Status,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
-pub enum Reply {
+pub enum ServiceReply {
     Status(Status),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Computer {
+    pub id: String,
+    pub name: String,
+    pub connected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum Pairing {
+    Idle,
+    Waiting { as_name: String },
+    Connecting,
+    Compare { computer: String, code: String },
+    Paired { computer: String },
+    Failed { reason: String },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

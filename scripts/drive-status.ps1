@@ -7,43 +7,15 @@ param(
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
 
-$root = Split-Path -Parent $PSScriptRoot
-cargo build --quiet --workspace --manifest-path (Join-Path $root 'Cargo.toml')
-if ($LASTEXITCODE -ne 0) { throw 'The build failed.' }
-$metadata = cargo metadata --no-deps --format-version 1 --manifest-path (Join-Path $root 'Cargo.toml') | ConvertFrom-Json
-$programs = Join-Path $metadata.target_directory 'debug'
-$seam = Join-Path $programs 'seam.exe'
-$app = Join-Path $programs 'seam-app.exe'
-$service = Join-Path $programs 'seam-service.exe'
+. (Join-Path $PSScriptRoot 'driving.ps1')
 
 $copies = @('one', 'two') | ForEach-Object { "drive-$PID-$_" }
-$started = [Collections.Generic.List[Diagnostics.Process]]::new()
 $installed = [Collections.Generic.List[string]]::new()
 
 function Get-Status([string] $Instance) {
     $output = & $seam status --json --instance $Instance
     if ($LASTEXITCODE -ne 0) { throw "seam status for $Instance ended with exit code $LASTEXITCODE." }
     $output | ConvertFrom-Json
-}
-
-function Assert-Equal($Expected, $Actual, [string] $What) {
-    if ($Expected -ne $Actual) { throw "$What is '$Actual', not '$Expected'." }
-    Write-Output "ok  $What is '$Actual'"
-}
-
-function Start-Program([string] $Path, [string[]] $Arguments) {
-    $process = Start-Process -FilePath $Path -ArgumentList $Arguments -PassThru -WindowStyle Hidden
-    $started.Add($process)
-    $process
-}
-
-function Wait-Running([string] $Instance, [string] $Program) {
-    $deadline = [DateTime]::UtcNow.AddSeconds(10)
-    while ([DateTime]::UtcNow -lt $deadline) {
-        if ((Get-Status $Instance).$Program.state -eq 'running') { return }
-        Start-Sleep -Milliseconds 50
-    }
-    throw "The $Program of $Instance did not start: $(& $seam status --instance $Instance)"
 }
 
 try {
@@ -53,7 +25,7 @@ try {
 
     $apps = @{}
     foreach ($copy in $copies) {
-        $apps[$copy] = Start-Program $app @('--instance', $copy)
+        $apps[$copy] = Start-Program $app @('--instance', $copy, '--listen', '127.0.0.1:0')
         if ($InstalledService) {
             $installed.Add($copy)
             & $service install --instance $copy
@@ -66,8 +38,10 @@ try {
 
     $servicePids = [Collections.Generic.HashSet[int]]::new()
     foreach ($copy in $copies) {
-        Wait-Running $copy 'app'
-        Wait-Running $copy 'service'
+        Wait-Until "app and service of $copy running" {
+            $now = Get-Status $copy
+            $now.app.state -eq 'running' -and $now.service.state -eq 'running'
+        }
         $status = Get-Status $copy
         Assert-Equal $copy $status.instance 'instance'
         Assert-Equal $apps[$copy].Id $status.app.pid "app process of $copy"
@@ -121,9 +95,8 @@ try {
     }
 }
 finally {
-    foreach ($process in $started) {
-        if (-not $process.HasExited) { Stop-Process -InputObject $process }
-    }
+    Stop-Started
+    Remove-AppData $copies
     foreach ($copy in @($installed)) { & $service uninstall --instance $copy }
 }
 exit 0

@@ -65,6 +65,11 @@ impl Computer {
         shown.await
     }
 
+    async fn answer(&self, codes_match: bool) {
+        let code = self.code().await;
+        self.network.answer_pairing(&code, codes_match);
+    }
+
     async fn failure(&self) -> String {
         let failed = until("a failure", || match self.network.pairing() {
             PairingState::Failed { reason } => Some(reason),
@@ -119,8 +124,8 @@ async fn pair(desktop: &Computer, laptop: &Computer) {
     laptop.network.wait_to_pair();
     desktop.network.pair_with(&laptop.address().to_string());
     assert_eq!(desktop.code().await, laptop.code().await);
-    desktop.network.answer_pairing(true);
-    laptop.network.answer_pairing(true);
+    desktop.answer(true).await;
+    laptop.answer(true).await;
     desktop.until_connected_to("laptop").await;
     laptop.until_connected_to("desktop").await;
 }
@@ -149,21 +154,19 @@ async fn a_computer_that_moved_is_found_by_the_one_that_did_not() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn saying_the_codes_differ_on_either_side_pairs_neither() {
-    for refuse_on_the_desktop in [true, false] {
+    for round in 0..20 {
         let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
         laptop.network.wait_to_pair();
         desktop.network.pair_with(&laptop.address().to_string());
         desktop.code().await;
-        laptop.code().await;
-
-        desktop.network.answer_pairing(!refuse_on_the_desktop);
-        laptop.network.answer_pairing(refuse_on_the_desktop);
-
-        let (refused, other) = if refuse_on_the_desktop {
+        let (refused, other) = if round % 2 == 0 {
             (&desktop, &laptop)
         } else {
             (&laptop, &desktop)
         };
+
+        refused.answer(false).await;
+
         assert_eq!(refused.failure().await, "you said the codes differ");
         assert_eq!(
             other.failure().await,
@@ -264,4 +267,22 @@ async fn a_new_attempt_replaces_the_one_before_it() {
     laptop.failure().await;
     laptop.network.pair_with(&desktop.address().to_string());
     assert_eq!(laptop.code().await, desktop.code().await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_about_an_older_code_counts_for_nothing() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    laptop.network.wait_to_pair();
+    desktop.network.pair_with(&laptop.address().to_string());
+    laptop.answer(true).await;
+
+    desktop.network.answer_pairing("an older code", true);
+    sleep(Duration::from_millis(300)).await;
+
+    assert!(matches!(
+        desktop.network.pairing(),
+        PairingState::Compare { .. }
+    ));
+    assert_eq!(desktop.connected(), []);
+    assert_eq!(laptop.connected(), []);
 }
