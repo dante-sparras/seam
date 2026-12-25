@@ -29,3 +29,17 @@ Rust, for Windows 11. The first change that adds code also:
 - Pull request titles follow [Conventional Commits](https://www.conventionalcommits.org). The squash merge makes the title the commit on `main`. `scripts/conventional.ps1 -Title <title> -Branch <branch>` checks both, and CI runs it on every pull request.
 - Merge only by squash. Turn on auto-merge with `gh pr merge --auto --squash`, and the pull request merges when the `ci` check passes.
 - The scripts in `scripts/` are PowerShell 7, which every GitHub runner has. `scripts/test-scripts.ps1` tests them, and `scripts/check.ps1` runs those tests.
+
+## Agent skills
+
+### Issue tracker
+
+Issues and specs are GitHub issues in `dante-sparras/seam`, managed with `gh`. See `wiki/agents/issue-tracker.md`.
+
+### Triage labels
+
+The five default roles, each label named after its role. See `wiki/agents/triage-labels.md`.
+
+### Domain docs
+
+Single-context: `wiki/GLOSSARY.md` and `wiki/adr/`. See `wiki/agents/domain.md`.

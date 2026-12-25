@@ -14,3 +14,9 @@ This page indexes the project's knowledge.
 - [0005](adr/0005-mit-licensed-with-no-gpl-code.md): MIT, so no code comes from the GPL alternatives
 - [0006](adr/0006-each-computer-grants-permissions-and-agent-names-prove-nothing.md): permissions belong to the controlled computer, and an agent's name is only a label
 - [0007](adr/0007-no-sign-in-feature.md): no sign-in feature and no password handling
+
+## Agent setup
+
+- [Issue tracker](agents/issue-tracker.md): how to read, create, link and close issues
+- [Triage labels](agents/triage-labels.md): the label for each triage role
+- [Domain docs](agents/domain.md): how to use the glossary and the decisions
