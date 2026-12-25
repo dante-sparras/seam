@@ -1,0 +1,334 @@
+#![allow(clippy::unwrap_used)]
+
+use std::{net::SocketAddr, time::Duration};
+
+use seam_net::{Network, PairingState, Settings};
+use tempfile::TempDir;
+use tokio::time::{Instant, sleep};
+
+const LOOPBACK: &str = "127.0.0.1:0";
+const LONG_ENOUGH_TO_DIAL_TWICE: Duration = Duration::from_secs(5);
+
+struct Computer {
+    folder: TempDir,
+    name: &'static str,
+    network: Network,
+}
+
+impl Computer {
+    fn new(name: &'static str) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let network = start(&folder, name, LOOPBACK);
+        Self {
+            folder,
+            name,
+            network,
+        }
+    }
+
+    fn restart(self) -> Self {
+        let address = self.address().to_string();
+        self.restart_at(&address)
+    }
+
+    fn restart_at(self, address: &str) -> Self {
+        let Self {
+            folder,
+            name,
+            network,
+        } = self;
+        drop(network);
+        let network = start_when_free(&folder, name, address);
+        Self {
+            folder,
+            name,
+            network,
+        }
+    }
+
+    fn address(&self) -> SocketAddr {
+        self.network.address().unwrap()
+    }
+
+    fn connected(&self) -> Vec<(String, bool)> {
+        let computers = self.network.computers().into_iter();
+        computers
+            .map(|computer| (computer.name.to_string(), computer.connected))
+            .collect()
+    }
+
+    async fn code(&self) -> String {
+        let shown = until("a code", || match self.network.pairing() {
+            PairingState::Compare { code, .. } => Some(code.to_string()),
+            _ => None,
+        });
+        shown.await
+    }
+
+    fn code_or_nothing(&self) -> String {
+        match self.network.pairing() {
+            PairingState::Compare { code, .. } => code.to_string(),
+            _ => String::new(),
+        }
+    }
+
+    async fn answer(&self, codes_match: bool) {
+        let code = self.code().await;
+        self.network.answer_pairing(&code, codes_match);
+    }
+
+    async fn failure(&self) -> String {
+        let failed = until("a failure", || match self.network.pairing() {
+            PairingState::Failed { reason } => Some(reason),
+            _ => None,
+        });
+        failed.await
+    }
+
+    async fn until_connected_to(&self, name: &str) {
+        let wanted = vec![(name.to_owned(), true)];
+        until("a connection", || {
+            (self.connected() == wanted).then_some(())
+        })
+        .await;
+    }
+}
+
+fn start(folder: &TempDir, name: &str, address: &str) -> Network {
+    Network::start(settings(folder, name, address)).unwrap()
+}
+
+fn start_when_free(folder: &TempDir, name: &str, address: &str) -> Network {
+    for _ in 0..100 {
+        if let Ok(network) = Network::start(settings(folder, name, address)) {
+            return network;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    start(folder, name, address)
+}
+
+fn settings(folder: &TempDir, name: &str, address: &str) -> Settings {
+    Settings {
+        folder: folder.path().to_owned(),
+        name: name.parse().unwrap(),
+        listen: address.parse().unwrap(),
+    }
+}
+
+async fn until<T>(what: &str, mut look: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        if let Some(found) = look() {
+            return found;
+        }
+        assert!(Instant::now() < deadline, "{what} never came");
+        sleep(Duration::from_millis(20)).await;
+    }
+}
+
+async fn pair(desktop: &Computer, laptop: &Computer) {
+    laptop.network.wait_to_pair();
+    desktop.network.pair_with(&laptop.address().to_string());
+    assert_eq!(desktop.code().await, laptop.code().await);
+    desktop.answer(true).await;
+    laptop.answer(true).await;
+    desktop.until_connected_to("laptop").await;
+    laptop.until_connected_to("desktop").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn computers_with_matching_codes_pair_and_stay_paired_after_a_restart() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+
+    pair(&desktop, &laptop).await;
+    let (desktop, laptop) = (desktop.restart(), laptop.restart());
+
+    desktop.until_connected_to("laptop").await;
+    laptop.until_connected_to("desktop").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_moved_is_found_by_the_one_that_did_not() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+
+    let laptop = laptop.restart_at(LOOPBACK);
+
+    laptop.until_connected_to("desktop").await;
+    desktop.until_connected_to("laptop").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn saying_the_codes_differ_on_either_side_pairs_neither() {
+    for round in 0..20 {
+        let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+        laptop.network.wait_to_pair();
+        desktop.network.pair_with(&laptop.address().to_string());
+        desktop.code().await;
+        let (refused, other) = if round % 2 == 0 {
+            (&desktop, &laptop)
+        } else {
+            (&laptop, &desktop)
+        };
+
+        refused.answer(false).await;
+
+        assert_eq!(refused.failure().await, "you said the codes differ");
+        assert_eq!(
+            other.failure().await,
+            "the other computer said the codes differ"
+        );
+        assert_eq!(desktop.connected(), []);
+        assert_eq!(laptop.connected(), []);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn someone_in_the_middle_cannot_show_both_sides_the_same_code() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    let (fake_laptop, fake_desktop) = (Computer::new("laptop"), Computer::new("desktop"));
+
+    fake_laptop.network.wait_to_pair();
+    desktop
+        .network
+        .pair_with(&fake_laptop.address().to_string());
+    laptop.network.wait_to_pair();
+    fake_desktop
+        .network
+        .pair_with(&laptop.address().to_string());
+
+    assert_ne!(desktop.code().await, laptop.code().await);
+    fake_laptop.answer(true).await;
+    fake_desktop.answer(true).await;
+    desktop.answer(false).await;
+    laptop.answer(false).await;
+
+    desktop.failure().await;
+    laptop.failure().await;
+    for computer in [&desktop, &laptop, &fake_desktop, &fake_laptop] {
+        assert_eq!(computer.connected(), []);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_that_never_arrives_pairs_neither() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    laptop.network.wait_to_pair();
+    desktop.network.pair_with(&laptop.address().to_string());
+    laptop.code().await;
+    desktop.answer(true).await;
+    sleep(Duration::from_millis(100)).await;
+
+    let desktop = desktop.restart_at(LOOPBACK);
+    laptop
+        .network
+        .answer_pairing(&laptop.code_or_nothing(), true);
+
+    laptop.failure().await;
+    assert_eq!(laptop.connected(), []);
+    assert_eq!(desktop.connected(), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_stops_waiting_when_nobody_looks_any_more() {
+    let laptop = Computer::new("laptop");
+    laptop.network.wait_to_pair();
+
+    sleep(Duration::from_secs(6)).await;
+
+    assert_eq!(laptop.failure().await, "nobody was looking at it any more");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_is_not_waiting_cannot_be_paired_with() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+
+    desktop.network.pair_with(&laptop.address().to_string());
+
+    assert_eq!(
+        desktop.failure().await,
+        "the other computer is not waiting to pair, or stopped"
+    );
+    assert_eq!(laptop.network.pairing(), PairingState::Idle);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_cannot_pair_with_itself() {
+    let desktop = Computer::new("desktop");
+
+    desktop.network.wait_to_pair();
+    desktop.network.pair_with(&desktop.address().to_string());
+
+    assert_eq!(desktop.failure().await, "that is this computer");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_that_forgot_the_pairing_refuses_the_one_that_remembers_it() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+    let address = laptop.address().to_string();
+
+    let Computer {
+        folder, network, ..
+    } = laptop;
+    drop(network);
+    std::fs::remove_file(folder.path().join("paired.json")).unwrap();
+    let laptop = Computer {
+        network: start_when_free(&folder, "laptop", &address),
+        folder,
+        name: "laptop",
+    };
+    sleep(LONG_ENOUGH_TO_DIAL_TWICE).await;
+
+    assert_eq!(desktop.connected(), [("laptop".to_owned(), false)]);
+    assert_eq!(laptop.connected(), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_impostor_at_a_paired_computers_address_is_refused() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+    let address = laptop.address().to_string();
+    drop(laptop);
+
+    let folder = tempfile::tempdir().unwrap();
+    let impostor = start_when_free(&folder, "laptop", &address);
+    sleep(LONG_ENOUGH_TO_DIAL_TWICE).await;
+
+    assert_eq!(desktop.connected(), [("laptop".to_owned(), false)]);
+    assert!(impostor.computers().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_new_attempt_replaces_the_one_before_it() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    laptop.network.wait_to_pair();
+    desktop.network.pair_with(&laptop.address().to_string());
+    desktop.code().await;
+    laptop.code().await;
+
+    desktop.network.wait_to_pair();
+
+    laptop.failure().await;
+    laptop.network.pair_with(&desktop.address().to_string());
+    assert_eq!(laptop.code().await, desktop.code().await);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_answer_about_an_older_code_counts_for_nothing() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    laptop.network.wait_to_pair();
+    desktop.network.pair_with(&laptop.address().to_string());
+    laptop.answer(true).await;
+
+    desktop.network.answer_pairing("an older code", true);
+    sleep(Duration::from_millis(300)).await;
+
+    assert!(matches!(
+        desktop.network.pairing(),
+        PairingState::Compare { .. }
+    ));
+    assert_eq!(desktop.connected(), []);
+    assert_eq!(laptop.connected(), []);
+}

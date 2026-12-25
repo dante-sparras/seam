@@ -1,8 +1,11 @@
-use std::{fmt, str::FromStr};
+use std::{fmt, marker::PhantomData, str::FromStr};
 
 use thiserror::Error;
 
-use crate::win32::Account;
+use crate::{
+    message::{App, Program, Service},
+    win32::Account,
+};
 
 const LONGEST_NAME: usize = 32;
 
@@ -32,19 +35,23 @@ impl fmt::Display for Instance {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Endpoint {
+pub struct Endpoint<P: Program> {
     name_only_administrators_can_take: Option<String>,
     name_anyone_can_take: String,
+    program: PhantomData<P>,
 }
 
-impl Endpoint {
+impl Endpoint<App> {
     pub fn app(instance: &Instance, person: &Account) -> Self {
         Self {
             name_only_administrators_can_take: None,
             name_anyone_can_take: format!(r"\\.\pipe\seam.{instance}.app.{person}"),
+            program: PhantomData,
         }
     }
+}
 
+impl Endpoint<Service> {
     pub fn service(instance: &Instance) -> Self {
         let name = format!("seam.{instance}.service");
         Self {
@@ -52,9 +59,12 @@ impl Endpoint {
                 r"\\.\pipe\ProtectedPrefix\Administrators\{name}"
             )),
             name_anyone_can_take: format!(r"\\.\pipe\{name}"),
+            program: PhantomData,
         }
     }
+}
 
+impl<P: Program> Endpoint<P> {
     pub(crate) fn path_to_listen_on(&self, account: &Account) -> &str {
         match &self.name_only_administrators_can_take {
             Some(path) if account.is_system() => path,

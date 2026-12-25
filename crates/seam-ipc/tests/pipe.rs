@@ -3,8 +3,8 @@
 use std::{io::Write, time::Duration};
 
 use seam_ipc::{
-    AskError, BindError, Endpoint, Instance, InvalidInstance, Listener, Reply, Request, Status,
-    ask, current_account,
+    AskError, BindError, Endpoint, Instance, InvalidInstance, Listener, Service, ServiceReply,
+    ServiceRequest, Status, ask, current_account,
 };
 
 fn instance(test: &str) -> Instance {
@@ -18,9 +18,9 @@ fn status() -> Status {
     }
 }
 
-fn start(endpoint: &Endpoint) {
+fn start(endpoint: &Endpoint<Service>) {
     let listener = Listener::bind(endpoint).unwrap();
-    tokio::spawn(listener.serve(|_| Reply::Status(status())));
+    tokio::spawn(listener.serve(|_| ServiceReply::Status(status())));
 }
 
 fn pipe_path(instance: &Instance) -> String {
@@ -32,9 +32,9 @@ async fn a_running_program_answers_as_the_account_that_runs_it() {
     let endpoint = Endpoint::service(&instance("answers"));
     start(&endpoint);
 
-    let answer = ask(&endpoint, &Request::Status).await.unwrap();
+    let answer = ask(&endpoint, &ServiceRequest::Status).await.unwrap();
 
-    assert_eq!(answer.reply, Reply::Status(status()));
+    assert_eq!(answer.reply, ServiceReply::Status(status()));
     assert_eq!(answer.from, current_account().unwrap());
 }
 
@@ -42,7 +42,7 @@ async fn a_running_program_answers_as_the_account_that_runs_it() {
 async fn a_program_that_is_not_there_is_not_running() {
     let endpoint = Endpoint::service(&instance("absent"));
 
-    let error = ask(&endpoint, &Request::Status).await.unwrap_err();
+    let error = ask(&endpoint, &ServiceRequest::Status).await.unwrap_err();
 
     assert!(matches!(error, AskError::NotRunning), "{error:?}");
 }
@@ -74,7 +74,7 @@ async fn nonsense_and_silence_do_not_stop_later_answers() {
     let _silent = open().unwrap();
     tokio::time::sleep(Duration::from_millis(100)).await;
 
-    assert!(ask(&endpoint, &Request::Status).await.is_ok());
+    assert!(ask(&endpoint, &ServiceRequest::Status).await.is_ok());
 }
 
 #[tokio::test]
@@ -85,7 +85,7 @@ async fn many_callers_at_once_are_all_answered() {
     let callers: Vec<_> = (0..100)
         .map(|_| {
             let endpoint = endpoint.clone();
-            tokio::spawn(async move { ask(&endpoint, &Request::Status).await.is_ok() })
+            tokio::spawn(async move { ask(&endpoint, &ServiceRequest::Status).await.is_ok() })
         })
         .collect();
 
@@ -107,7 +107,7 @@ async fn a_program_that_never_answers_is_not_mistaken_for_one_that_is_not_runnin
     let endpoint = Endpoint::service(&instance("mute"));
     let _mute = Listener::bind(&endpoint).unwrap();
 
-    let error = ask(&endpoint, &Request::Status).await.unwrap_err();
+    let error = ask(&endpoint, &ServiceRequest::Status).await.unwrap_err();
 
     assert!(matches!(error, AskError::TimedOut), "{error:?}");
 }

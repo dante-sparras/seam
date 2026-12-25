@@ -1,4 +1,4 @@
-use std::{io, sync::Arc, time::Duration};
+use std::{io, marker::PhantomData, sync::Arc, time::Duration};
 
 use thiserror::Error;
 use tokio::{
@@ -11,7 +11,7 @@ use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY};
 
 use crate::{
     instance::Endpoint,
-    message::{Reply, Request, receive, send},
+    message::{Program, receive, send},
     win32::{create_pipe, current_account},
 };
 
@@ -27,12 +27,13 @@ pub enum BindError {
     Io(#[from] io::Error),
 }
 
-pub struct Listener {
+pub struct Listener<P: Program> {
     pipes: Vec<NamedPipeServer>,
+    program: PhantomData<P>,
 }
 
-impl Listener {
-    pub fn bind(endpoint: &Endpoint) -> Result<Self, BindError> {
+impl<P: Program + 'static> Listener<P> {
+    pub fn bind(endpoint: &Endpoint<P>) -> Result<Self, BindError> {
         let owner = current_account()?;
         let path = endpoint.path_to_listen_on(&owner);
         let mut options = ServerOptions::new();
@@ -52,17 +53,23 @@ impl Listener {
         while pipes.len() < CALLERS_AT_ONCE {
             pipes.push(create_pipe(path, &owner, &options)?);
         }
-        Ok(Self { pipes })
+        Ok(Self {
+            pipes,
+            program: PhantomData,
+        })
     }
 
     pub async fn serve<H>(self, handler: H) -> io::Result<()>
     where
-        H: Fn(Request) -> Reply + Send + Sync + 'static,
+        H: Fn(P::Request) -> P::Reply + Send + Sync + 'static,
     {
         let handler = Arc::new(handler);
         let mut workers = JoinSet::new();
         for pipe in self.pipes {
-            workers.spawn(answer_one_caller_after_another(pipe, Arc::clone(&handler)));
+            workers.spawn(answer_one_caller_after_another::<P, H>(
+                pipe,
+                Arc::clone(&handler),
+            ));
         }
         while let Some(ended) = workers.join_next().await {
             ended.map_err(io::Error::other)?;
@@ -71,13 +78,14 @@ impl Listener {
     }
 }
 
-async fn answer_one_caller_after_another<H>(mut pipe: NamedPipeServer, handler: Arc<H>)
+async fn answer_one_caller_after_another<P, H>(mut pipe: NamedPipeServer, handler: Arc<H>)
 where
-    H: Fn(Request) -> Reply,
+    P: Program,
+    H: Fn(P::Request) -> P::Reply,
 {
     loop {
         if pipe.connect().await.is_ok() {
-            let _ = timeout(TIME_TO_TALK, answer(&mut pipe, handler.as_ref())).await;
+            let _ = timeout(TIME_TO_TALK, answer::<P, H>(&mut pipe, handler.as_ref())).await;
         } else {
             sleep(PAUSE_AFTER_FAILURE).await;
         }
@@ -85,9 +93,10 @@ where
     }
 }
 
-async fn answer<H>(pipe: &mut NamedPipeServer, handler: &H) -> io::Result<()>
+async fn answer<P, H>(pipe: &mut NamedPipeServer, handler: &H) -> io::Result<()>
 where
-    H: Fn(Request) -> Reply,
+    P: Program,
+    H: Fn(P::Request) -> P::Reply,
 {
     let mut pipe = BufReader::new(pipe);
     let request = receive(&mut pipe).await?;

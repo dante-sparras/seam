@@ -30,6 +30,9 @@ jobs:
       - name: Drive two copies with the service installed as SYSTEM
         shell: pwsh
         run: ./scripts/drive-status.ps1 -InstalledService
+      - name: Pair two copies by name on the network
+        shell: pwsh
+        run: ./scripts/drive-pairing.ps1 -OnTheNetwork
 
   conventional:
     name: conventional

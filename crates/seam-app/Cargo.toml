@@ -13,4 +13,5 @@ workspace = true
 anyhow.workspace = true
 clap.workspace = true
 seam-ipc.workspace = true
+seam-net.workspace = true
 tokio.workspace = true

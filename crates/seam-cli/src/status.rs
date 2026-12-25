@@ -1,6 +1,9 @@
 use std::fmt;
 
-use seam_ipc::{AskError, Endpoint, Instance, Reply, Request, ask, current_account};
+use seam_ipc::{
+    Answer, AppReply, AppRequest, AskError, Endpoint, Instance, ServiceReply, ServiceRequest,
+    Status, ask, current_account,
+};
 use serde::Serialize;
 
 #[derive(Serialize)]
@@ -27,7 +30,15 @@ enum Condition {
 pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
     let app = Endpoint::app(instance, &current_account()?);
     let service = Endpoint::service(instance);
-    let (app, service) = tokio::join!(look_at(&app), look_at(&service));
+    let (app, service) = tokio::join!(
+        ask(&app, &AppRequest::Status),
+        ask(&service, &ServiceRequest::Status)
+    );
+    let app = condition(app, |reply| match reply {
+        AppReply::Status(status) => Some(status),
+        _ => None,
+    });
+    let service = condition(service, |ServiceReply::Status(status)| Some(status));
     let report = Report {
         instance: instance.to_string(),
         app,
@@ -41,20 +52,22 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn look_at(endpoint: &Endpoint) -> Condition {
-    match ask(endpoint, &Request::Status).await {
-        Ok(answer) => {
-            let Reply::Status(status) = answer.reply;
-            Condition::Running {
+fn condition<R>(
+    answer: Result<Answer<R>, AskError>,
+    status_in: impl FnOnce(R) -> Option<Status>,
+) -> Condition {
+    let unknown = |problem: String| Condition::Unknown { problem };
+    match answer {
+        Ok(Answer { reply, from }) => match status_in(reply) {
+            Some(status) => Condition::Running {
                 version: status.version,
                 pid: status.pid,
-                as_system: answer.from.is_system(),
-            }
-        }
-        Err(AskError::NotRunning) => Condition::NotRunning,
-        Err(error) => Condition::Unknown {
-            problem: error.to_string(),
+                as_system: from.is_system(),
+            },
+            None => unknown("it answered another question".to_owned()),
         },
+        Err(AskError::NotRunning) => Condition::NotRunning,
+        Err(error) => unknown(error.to_string()),
     }
 }
 

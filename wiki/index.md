@@ -14,6 +14,7 @@ This page indexes the project's knowledge.
 - [0005](adr/0005-mit-licensed-with-no-gpl-code.md): MIT, so no code comes from the GPL alternatives
 - [0006](adr/0006-each-computer-grants-permissions-and-agent-names-prove-nothing.md): permissions belong to the controlled computer, and an agent's name is only a label
 - [0007](adr/0007-no-sign-in-feature.md): no sign-in feature and no password handling
+- [0008](adr/0008-computers-talk-over-quic-and-are-their-keys.md): one QUIC connection between paired computers, whose keys are their identities
 
 ## Agent setup
 

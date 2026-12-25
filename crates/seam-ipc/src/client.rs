@@ -10,7 +10,7 @@ use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY};
 
 use crate::{
     instance::Endpoint,
-    message::{Reply, Request, receive, send},
+    message::{Program, receive, send},
     win32::{Account, connect, current_account, owner_of},
 };
 
@@ -18,8 +18,8 @@ const TIME_TO_ANSWER: Duration = Duration::from_secs(3);
 const BUSY_PAUSE: Duration = Duration::from_millis(20);
 
 #[derive(Debug, PartialEq, Eq)]
-pub struct Answer {
-    pub reply: Reply,
+pub struct Answer<R> {
+    pub reply: R,
     pub from: Account,
 }
 
@@ -35,13 +35,19 @@ pub enum AskError {
     Io(#[from] io::Error),
 }
 
-pub async fn ask(endpoint: &Endpoint, request: &Request) -> Result<Answer, AskError> {
+pub async fn ask<P: Program>(
+    endpoint: &Endpoint<P>,
+    request: &P::Request,
+) -> Result<Answer<P::Reply>, AskError> {
     timeout(TIME_TO_ANSWER, exchange(endpoint, request))
         .await
         .map_err(|_| AskError::TimedOut)?
 }
 
-async fn exchange(endpoint: &Endpoint, request: &Request) -> Result<Answer, AskError> {
+async fn exchange<P: Program>(
+    endpoint: &Endpoint<P>,
+    request: &P::Request,
+) -> Result<Answer<P::Reply>, AskError> {
     let pipe = connect_when_free(endpoint).await?;
     let from = owner_of(&pipe)?;
     if !from.is_system() && from != current_account()? {
@@ -54,7 +60,9 @@ async fn exchange(endpoint: &Endpoint, request: &Request) -> Result<Answer, AskE
     Ok(Answer { reply, from })
 }
 
-async fn connect_when_free(endpoint: &Endpoint) -> Result<NamedPipeClient, AskError> {
+async fn connect_when_free<P: Program>(
+    endpoint: &Endpoint<P>,
+) -> Result<NamedPipeClient, AskError> {
     loop {
         let mut busy = false;
         for path in endpoint.paths_to_try() {

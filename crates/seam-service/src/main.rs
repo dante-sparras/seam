@@ -5,7 +5,7 @@ mod windows_service_host;
 
 use anyhow::Context;
 use clap::{Parser, Subcommand};
-use seam_ipc::{Endpoint, Instance, Listener, Reply, Request, Status};
+use seam_ipc::{Endpoint, Instance, Listener, ServiceReply, ServiceRequest, Status};
 
 #[derive(Parser)]
 #[command(version, about = "The part of Seam that runs as SYSTEM")]
@@ -59,8 +59,10 @@ fn run_until(
     })
 }
 
-fn handle(request: Request) -> Reply {
+fn handle(request: ServiceRequest) -> ServiceReply {
     match request {
-        Request::Status => Reply::Status(Status::of_this_process(env!("CARGO_PKG_VERSION"))),
+        ServiceRequest::Status => {
+            ServiceReply::Status(Status::of_this_process(env!("CARGO_PKG_VERSION")))
+        }
     }
 }
