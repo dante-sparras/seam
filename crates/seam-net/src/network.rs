@@ -10,38 +10,40 @@ use std::{
     time::Duration,
 };
 
-use quinn::VarInt;
+use aws_lc_rs::rand::{SecureRandom, SystemRandom};
+use quinn::{RecvStream, SendStream, VarInt};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::{
-    io::join,
-    sync::{Notify, oneshot},
+    io::{Join, join},
+    sync::Notify,
     task::JoinSet,
     time::{Instant, sleep, timeout},
 };
 
 use crate::{
+    attempt::{Attempt, PairingError, PairingState, TIME_TO_PAIR},
+    callers::Callers,
     computer::{ComputerId, ComputerName},
-    discovery::{Discovery, Nearby},
+    discovery::{Discovery, Nearby, Sighting},
     frame::{receive, send},
     identity::Identity,
-    links::{Link, Links},
-    pairing::{ChannelBinding, Meeting, PairingCode, propose, respond},
+    links::{Link, Links, Run},
+    pairing::{ChannelBinding, Meeting, propose, respond},
     secure::{Proven, Purpose, SecureEndpoint, prove},
     trust::{Trusted, TrustedComputers},
 };
 
 pub const DEFAULT_PORT: u16 = 24820;
 
-const NOT_PAIRED: VarInt = VarInt::from_u32(1);
 const DONE: VarInt = VarInt::from_u32(0);
+const REFUSED: VarInt = VarInt::from_u32(1);
 const TIME_TO_CONNECT: Duration = Duration::from_secs(3);
 const TIME_TO_GREET: Duration = Duration::from_secs(5);
 const TIME_TO_FIND: Duration = Duration::from_secs(4);
-const TIME_TO_PAIR: Duration = Duration::from_secs(120);
 const TIME_TO_SAY_GOODBYE: Duration = Duration::from_secs(2);
 const PAUSE_BETWEEN_DIALS: Duration = Duration::from_secs(2);
-const HANDSHAKES_AT_ONCE: usize = 32;
+const SHORTEST_PAUSE: Duration = Duration::from_millis(200);
 
 pub struct Settings {
     pub folder: PathBuf,
@@ -60,51 +62,10 @@ pub enum StartError {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum PairingState {
-    Idle,
-    Waiting {
-        as_name: ComputerName,
-    },
-    Connecting,
-    Compare {
-        computer: ComputerName,
-        code: PairingCode,
-    },
-    Paired {
-        computer: ComputerName,
-    },
-    Failed {
-        reason: String,
-    },
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PairedComputer {
     pub id: ComputerId,
     pub name: ComputerName,
     pub connected: bool,
-}
-
-#[derive(Debug, Error)]
-enum PairingError {
-    #[error("no computer named {0} answered on the local network, and it is not a known address")]
-    NotFound(String),
-    #[error("more than one computer is named {0}. Use its address instead")]
-    Ambiguous(String),
-    #[error("the other computer did not answer")]
-    NoAnswer,
-    #[error("the other computer is not waiting to pair, or stopped")]
-    Stopped,
-    #[error("that is this computer")]
-    Itself,
-    #[error("you said the codes differ")]
-    RefusedHere,
-    #[error("the other computer said the codes differ")]
-    RefusedThere,
-    #[error("nobody answered within {} seconds", TIME_TO_PAIR.as_secs())]
-    TooLate,
-    #[error("the pairing could not be saved: {0}")]
-    NotSaved(io::Error),
 }
 
 #[derive(Serialize, Deserialize)]
@@ -113,12 +74,8 @@ struct Decision {
 }
 
 #[derive(Serialize, Deserialize)]
-struct Greeting {}
-
-struct Attempt {
-    number: u64,
-    state: PairingState,
-    answer: Option<oneshot::Sender<bool>>,
+struct Greeting {
+    run: Run,
 }
 
 struct State {
@@ -131,6 +88,7 @@ struct State {
 struct Shared {
     id: ComputerId,
     name: ComputerName,
+    run: Run,
     secure: SecureEndpoint,
     discovers: bool,
     state: Mutex<State>,
@@ -154,6 +112,7 @@ impl Network {
         let listening = |error| StartError::Listen(settings.listen, error);
         let secure = SecureEndpoint::listen(settings.listen, &identity).map_err(listening)?;
         let port = secure.endpoint.local_addr().map_err(listening)?.port();
+        let run = random_run().map_err(listening)?;
         let discovery = if settings.listen.ip().is_loopback() {
             None
         } else {
@@ -164,17 +123,14 @@ impl Network {
         let shared = Arc::new(Shared {
             id: identity.id,
             name: settings.name,
+            run,
             secure,
             discovers: discovery.is_some(),
             state: Mutex::new(State {
                 trusted,
                 links: Links::default(),
                 nearby: HashMap::new(),
-                attempt: Attempt {
-                    number: 0,
-                    state: PairingState::Idle,
-                    answer: None,
-                },
+                attempt: Attempt::none(),
             }),
             dial_now: Notify::new(),
             pairing_replaced: Notify::new(),
@@ -210,15 +166,12 @@ impl Network {
         let number = self.shared.new_attempt(PairingState::Waiting { as_name });
         let shared = Arc::clone(&self.shared);
         tokio::spawn(async move {
-            tokio::select! {
-                () = sleep(TIME_TO_PAIR) => {}
+            let reason = tokio::select! {
+                () = sleep(TIME_TO_PAIR) => PairingError::TooLate,
+                () = shared.unwatched() => PairingError::Unwatched,
                 () = shared.replaced(number) => return,
-            }
-            let mut state = shared.state();
-            let waiting = matches!(state.attempt.state, PairingState::Waiting { .. });
-            if state.attempt.number == number && waiting {
-                state.attempt.state = failed(&PairingError::TooLate);
-            }
+            };
+            shared.state().attempt.stop_waiting(number, &reason);
         });
     }
 
@@ -233,20 +186,22 @@ impl Network {
     }
 
     pub fn pairing(&self) -> PairingState {
-        self.shared.state().attempt.state.clone()
+        self.shared.state().attempt.look()
     }
 
     pub fn answer_pairing(&self, about: &str, codes_match: bool) {
-        let attempt = &mut self.shared.state().attempt;
-        let shown = match &attempt.state {
-            PairingState::Compare { code, .. } => code.to_string(),
-            _ => return,
-        };
-        if shown == about
-            && let Some(answer) = attempt.answer.take()
-        {
-            let _ = answer.send(codes_match);
-        }
+        self.shared.state().attempt.answer(about, codes_match);
+    }
+}
+
+#[cfg(test)]
+impl Network {
+    pub fn own_id(&self) -> ComputerId {
+        self.shared.id
+    }
+
+    pub fn notice(&self, nearby: Nearby) {
+        self.shared.state().nearby.insert(nearby.id, nearby);
     }
 }
 
@@ -263,13 +218,7 @@ impl Shared {
     }
 
     fn new_attempt(&self, started: PairingState) -> u64 {
-        let number = {
-            let attempt = &mut self.state().attempt;
-            attempt.number += 1;
-            attempt.state = started;
-            attempt.answer = None;
-            attempt.number
-        };
+        let number = self.state().attempt.restart(started);
         self.pairing_replaced.notify_waiters();
         number
     }
@@ -277,10 +226,16 @@ impl Shared {
     async fn replaced(&self, number: u64) {
         loop {
             let replaced = self.pairing_replaced.notified();
-            if self.state().attempt.number != number {
+            if !self.state().attempt.is(number) {
                 return;
             }
             replaced.await;
+        }
+    }
+
+    async fn unwatched(&self) {
+        while !self.state().attempt.is_unwatched() {
+            sleep(SHORTEST_PAUSE).await;
         }
     }
 
@@ -290,19 +245,12 @@ impl Shared {
         pairing: impl Future<Output = Result<ComputerName, PairingError>>,
     ) {
         let result = tokio::select! {
-            result = timeout(TIME_TO_PAIR, pairing) => {
-                result.unwrap_or(Err(PairingError::TooLate))
-            }
+            result = pairing => result,
+            () = sleep(TIME_TO_PAIR) => Err(PairingError::TooLate),
+            () = self.unwatched() => Err(PairingError::Unwatched),
             () = self.replaced(number) => return,
         };
-        let mut state = self.state();
-        if state.attempt.number == number {
-            state.attempt.answer = None;
-            state.attempt.state = match result {
-                Ok(computer) => PairingState::Paired { computer },
-                Err(error) => failed(&error),
-            };
-        }
+        self.state().attempt.finish(number, result);
     }
 
     async fn call_to_pair(
@@ -312,80 +260,70 @@ impl Shared {
     ) -> Result<ComputerName, PairingError> {
         let addresses = self.find(computer).await?;
         let proven = self
-            .dial_any(addresses, Purpose::Pairing)
+            .dial_any(addresses, Purpose::Pairing, |_| true)
             .await
             .ok_or(PairingError::NoAnswer)?;
         if proven.id == self.id {
             return Err(PairingError::Itself);
         }
-        let (send, recv) = proven
-            .connection
-            .open_bi()
-            .await
-            .map_err(|_| PairingError::Stopped)?;
-        let mut stream = join(recv, send);
-        let meeting = match binding_of(&proven) {
-            Ok(binding) => propose(&mut stream, &binding, &self.name).await,
-            Err(error) => Err(error),
-        }
-        .map_err(|_| PairingError::Stopped)?;
+        let exchange = async {
+            let binding = binding_of(&proven)?;
+            let (send_half, recv) = proven.connection.open_bi().await?;
+            let mut stream = join(recv, send_half);
+            let meeting = propose(&mut stream, &binding, &self.name).await?;
+            io::Result::Ok((stream, meeting))
+        };
+        let Ok(Ok((stream, meeting))) = timeout(TIME_TO_GREET, exchange).await else {
+            return Err(PairingError::Stopped);
+        };
         self.compare(&proven, stream, meeting, number).await
     }
 
-    async fn answer_pairing_call(self: Arc<Self>, proven: Proven) {
-        let greeted = timeout(TIME_TO_GREET, async {
-            let (send, recv) = proven.connection.accept_bi().await?;
-            let mut stream = join(recv, send);
+    async fn answer_pairing_call(&self, proven: Proven) {
+        if !self.state().attempt.is_waiting() {
+            proven.connection.close(REFUSED, b"not waiting to pair");
+            return;
+        }
+        let greeting = async {
+            let (send_half, recv) = proven.connection.accept_bi().await?;
+            let mut stream = join(recv, send_half);
             let proposal = receive(&mut stream).await?;
             io::Result::Ok((stream, proposal))
-        });
-        let Ok(Ok((mut stream, proposal))) = greeted.await else {
+        };
+        let Ok(Ok((mut stream, proposal))) = timeout(TIME_TO_GREET, greeting).await else {
             return;
         };
-        let Some(number) = self.stop_waiting() else {
-            proven.connection.close(NOT_PAIRED, b"not waiting to pair");
+        let Some(number) = self.state().attempt.take_call() else {
+            proven.connection.close(REFUSED, b"not waiting to pair");
             return;
         };
-        let pairing = async {
-            let meeting = match binding_of(&proven) {
-                Ok(binding) => respond(&mut stream, &binding, &self.name, proposal).await,
-                Err(error) => Err(error),
-            }
-            .map_err(|_| PairingError::Stopped)?;
-            self.compare(&proven, stream, meeting, number).await
+        let exchange = async {
+            let binding = binding_of(&proven)?;
+            respond(&mut stream, &binding, &self.name, proposal).await
         };
-        self.finish_attempt(number, pairing).await;
-    }
-
-    fn stop_waiting(&self) -> Option<u64> {
-        let attempt = &mut self.state().attempt;
-        if !matches!(attempt.state, PairingState::Waiting { .. }) {
-            return None;
-        }
-        attempt.state = PairingState::Connecting;
-        Some(attempt.number)
+        let Ok(Ok(meeting)) = timeout(TIME_TO_GREET, exchange).await else {
+            let as_name = self.name.clone();
+            self.state().attempt.call_broke_off(number, as_name);
+            return;
+        };
+        let comparison = self.compare(&proven, stream, meeting, number);
+        self.finish_attempt(number, comparison).await;
     }
 
     async fn compare(
         &self,
         proven: &Proven,
-        stream: tokio::io::Join<quinn::RecvStream, quinn::SendStream>,
+        stream: Join<RecvStream, SendStream>,
         meeting: Meeting,
         number: u64,
     ) -> Result<ComputerName, PairingError> {
+        let Meeting { other, code } = meeting;
+        let answered = self
+            .state()
+            .attempt
+            .compare(number, other.clone(), code)
+            .ok_or(PairingError::Stopped)?;
         let (mut recv, mut send_half) = stream.into_inner();
-        let (answer, mut answered) = oneshot::channel();
-        {
-            let attempt = &mut self.state().attempt;
-            if attempt.number != number {
-                return Err(PairingError::Stopped);
-            }
-            attempt.answer = Some(answer);
-            attempt.state = PairingState::Compare {
-                computer: meeting.other.clone(),
-                code: meeting.code,
-            };
-        }
 
         let refused_here = AtomicBool::new(false);
         let there = async {
@@ -399,20 +337,23 @@ impl Shared {
             }
         };
         let here = async {
-            let codes_match = (&mut answered).await.map_err(|_| PairingError::Stopped)?;
+            let codes_match = answered.await.map_err(|_| PairingError::Stopped)?;
             refused_here.store(!codes_match, Ordering::Relaxed);
             send(&mut send_half, &Decision { codes_match })
                 .await
                 .map_err(|_| PairingError::Stopped)?;
             let _ = send_half.finish();
-            let _ = timeout(TIME_TO_SAY_GOODBYE, send_half.stopped()).await;
-            if codes_match {
-                Ok(())
-            } else {
-                Err(PairingError::RefusedHere)
+            let arrived = timeout(TIME_TO_SAY_GOODBYE, send_half.stopped()).await;
+            match (codes_match, arrived) {
+                (false, _) => Err(PairingError::RefusedHere),
+                (true, Ok(Ok(None))) => Ok(()),
+                (true, _) => Err(PairingError::Stopped),
             }
         };
-        tokio::try_join!(there, here).map_err(|error| {
+        let decided = tokio::try_join!(there, here);
+        let connection = proven.connection.clone();
+        tokio::spawn(async move { timeout(TIME_TO_SAY_GOODBYE, connection.closed()).await });
+        decided.map_err(|error| {
             if refused_here.load(Ordering::Relaxed) {
                 PairingError::RefusedHere
             } else {
@@ -424,12 +365,12 @@ impl Shared {
             .trusted
             .trust(Trusted {
                 id: proven.id,
-                name: meeting.other.clone(),
-                address: address_of(proven),
+                name: other.clone(),
+                addresses: vec![address_of(proven)],
             })
             .map_err(PairingError::NotSaved)?;
         self.dial_now.notify_one();
-        Ok(meeting.other)
+        Ok(other)
     }
 
     async fn find(&self, computer: &str) -> Result<Vec<SocketAddr>, PairingError> {
@@ -462,7 +403,7 @@ impl Shared {
         let mut named = state
             .nearby
             .values()
-            .filter(|nearby| nearby.id != self.id && nearby.name.is(computer));
+            .filter(|nearby| nearby.id != self.id && nearby.name.matches_ignoring_case(computer));
         match (named.next(), named.next()) {
             (Some(one), None) => Ok(Some(one.addresses.clone())),
             (Some(_), Some(_)) => Err(PairingError::Ambiguous(computer.to_owned())),
@@ -474,6 +415,7 @@ impl Shared {
         self: &Arc<Self>,
         addresses: Vec<SocketAddr>,
         purpose: Purpose,
+        is_wanted: impl Fn(ComputerId) -> bool,
     ) -> Option<Proven> {
         let mut calls = JoinSet::new();
         for address in addresses {
@@ -485,29 +427,38 @@ impl Shared {
         }
         while let Some(ended) = calls.join_next().await {
             if let Ok(Some(proven)) = ended {
-                return Some(proven);
+                if is_wanted(proven.id) {
+                    return Some(proven);
+                }
+                proven
+                    .connection
+                    .close(REFUSED, b"another computer was expected");
             }
         }
         None
     }
 
     async fn answer_callers(self: Arc<Self>) {
-        let mut callers = JoinSet::new();
+        let callers = Callers::default();
+        let mut calls = JoinSet::new();
         while let Some(incoming) = self.secure.endpoint.accept().await {
-            while callers.try_join_next().is_some() {}
-            if callers.len() >= HANDSHAKES_AT_ONCE {
-                incoming.refuse();
+            while calls.try_join_next().is_some() {}
+            if !incoming.remote_address_validated() {
+                let _ = incoming.retry();
                 continue;
             }
+            let Some(admission) = callers.admit(incoming.remote_address().ip()) else {
+                incoming.refuse();
+                continue;
+            };
             let shared = Arc::clone(&self);
-            callers.spawn(async move {
+            calls.spawn(async move {
+                let _admission = admission;
                 let handshake = async { prove(incoming.await?) };
                 if let Ok(Ok(proven)) = timeout(TIME_TO_GREET, handshake).await {
                     match proven.purpose {
                         Purpose::Paired => shared.answer_paired_call(proven).await,
-                        Purpose::Pairing => {
-                            tokio::spawn(shared.answer_pairing_call(proven));
-                        }
+                        Purpose::Pairing => shared.answer_pairing_call(proven).await,
                     }
                 }
             });
@@ -516,17 +467,18 @@ impl Shared {
 
     async fn answer_paired_call(&self, proven: Proven) {
         if !self.state().trusted.contains(proven.id) {
-            proven.connection.close(NOT_PAIRED, b"not paired");
+            proven.connection.close(REFUSED, b"not paired");
             return;
         }
-        let greeted = timeout(TIME_TO_GREET, async {
+        let greeting = async {
             let (mut send_half, mut recv) = proven.connection.accept_bi().await?;
-            let _: Greeting = receive(&mut recv).await?;
-            send(&mut send_half, &Greeting {}).await
-        });
-        if let Ok(Ok(())) = greeted.await {
+            let greeting: Greeting = receive(&mut recv).await?;
+            send(&mut send_half, &Greeting { run: self.run }).await?;
+            io::Result::Ok(greeting)
+        };
+        if let Ok(Ok(greeting)) = timeout(TIME_TO_GREET, greeting).await {
             let dialled_by = proven.id;
-            self.link(proven, dialled_by);
+            self.link(proven, dialled_by, greeting.run);
         }
     }
 
@@ -542,62 +494,71 @@ impl Shared {
                 calls.spawn(Arc::clone(&self).call_paired(computer));
             }
             while calls.join_next().await.is_some() {}
+            sleep(SHORTEST_PAUSE).await;
             let _ = timeout(PAUSE_BETWEEN_DIALS, self.dial_now.notified()).await;
         }
     }
 
     async fn call_paired(self: Arc<Self>, computer: Trusted) {
-        let mut addresses = vec![computer.address];
+        let mut addresses = computer.addresses;
         if let Some(nearby) = self.state().nearby.get(&computer.id) {
             addresses.extend(&nearby.addresses);
         }
-        let Some(proven) = self.dial_any(addresses, Purpose::Paired).await else {
+        addresses.sort_unstable();
+        addresses.dedup();
+        let is_it = |id| id == computer.id;
+        let Some(proven) = self.dial_any(addresses, Purpose::Paired, is_it).await else {
             return;
         };
-        if proven.id != computer.id {
-            proven
-                .connection
-                .close(NOT_PAIRED, b"another computer was expected");
-            return;
-        }
-        let greeted = timeout(TIME_TO_GREET, async {
+        let greeting = async {
             let (mut send_half, mut recv) = proven.connection.open_bi().await?;
-            send(&mut send_half, &Greeting {}).await?;
+            send(&mut send_half, &Greeting { run: self.run }).await?;
             receive::<Greeting>(&mut recv).await
-        });
-        if let Ok(Ok(_)) = greeted.await {
-            self.link(proven, self.id);
+        };
+        if let Ok(Ok(greeting)) = timeout(TIME_TO_GREET, greeting).await {
+            self.link(proven, self.id, greeting.run);
         }
     }
 
-    fn link(&self, proven: Proven, dialled_by: ComputerId) {
+    fn link(&self, proven: Proven, dialled_by: ComputerId, run_of_the_other: Run) {
         let address = address_of(&proven);
         let mut state = self.state();
         let link = Link {
             connection: proven.connection,
             dialled_by,
+            run_of_the_other,
         };
-        if state.links.add(proven.id, link) {
-            let _ = state.trusted.moved(proven.id, address);
+        if state.links.add_unless_duplicate(proven.id, link) {
+            let _ = state.trusted.reached_at(proven.id, address);
         }
     }
 
-    async fn notice_nearby(self: Arc<Self>, discovery: Discovery) {
-        while let Some(nearby) = discovery.next().await {
+    async fn notice_nearby(self: Arc<Self>, mut discovery: Discovery) {
+        while let Some(sighting) = discovery.next().await {
             let mut state = self.state();
-            let wanted = state.trusted.contains(nearby.id) && !state.links.is_up(nearby.id);
-            state.nearby.insert(nearby.id, nearby);
-            if wanted {
-                self.dial_now.notify_one();
+            match sighting {
+                Sighting::Gone(id) => {
+                    state.nearby.remove(&id);
+                }
+                Sighting::Seen(nearby) => {
+                    let id = nearby.id;
+                    let is_news = state.nearby.get(&id) != Some(&nearby);
+                    state.nearby.insert(id, nearby);
+                    if is_news && state.trusted.contains(id) && !state.links.is_up(id) {
+                        self.dial_now.notify_one();
+                    }
+                }
             }
         }
     }
 }
 
-fn failed(error: &PairingError) -> PairingState {
-    PairingState::Failed {
-        reason: error.to_string(),
-    }
+fn random_run() -> io::Result<Run> {
+    let mut run = [0; 8];
+    SystemRandom::new()
+        .fill(&mut run)
+        .map_err(|_| io::Error::other("no random numbers are available"))?;
+    Ok(Run(u64::from_be_bytes(run)))
 }
 
 fn address_of(proven: &Proven) -> SocketAddr {

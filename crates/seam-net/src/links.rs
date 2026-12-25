@@ -1,14 +1,19 @@
 use std::collections::HashMap;
 
 use quinn::{Connection, VarInt};
+use serde::{Deserialize, Serialize};
 
 use crate::computer::ComputerId;
 
 const REPLACED: VarInt = VarInt::from_u32(2);
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Run(pub u64);
+
 pub struct Link {
     pub connection: Connection,
     pub dialled_by: ComputerId,
+    pub run_of_the_other: Run,
 }
 
 #[derive(Default)]
@@ -21,13 +26,13 @@ impl Links {
             .is_some_and(|link| link.connection.close_reason().is_none())
     }
 
-    pub fn add(&mut self, id: ComputerId, link: Link) -> bool {
-        let keep_existing = self.is_up(id)
-            && self
-                .0
-                .get(&id)
-                .is_some_and(|existing| existing.dialled_by < link.dialled_by);
-        let unwanted = if keep_existing {
+    pub fn add_unless_duplicate(&mut self, id: ComputerId, link: Link) -> bool {
+        let is_duplicate = self.is_up(id)
+            && self.0.get(&id).is_some_and(|existing| {
+                existing.run_of_the_other == link.run_of_the_other
+                    && existing.dialled_by < link.dialled_by
+            });
+        let unwanted = if is_duplicate {
             Some(link)
         } else {
             self.0.insert(id, link)
@@ -35,6 +40,6 @@ impl Links {
         if let Some(unwanted) = unwanted {
             unwanted.connection.close(REPLACED, b"another link is used");
         }
-        !keep_existing
+        !is_duplicate
     }
 }

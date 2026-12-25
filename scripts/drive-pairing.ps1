@@ -54,6 +54,17 @@ function Read-Step([Diagnostics.Process] $Process, [string] $State) {
     }
 }
 
+function Read-Until([Diagnostics.Process] $Process, [string] $Text) {
+    $seen = ''
+    $character = [char[]]::new(1)
+    while (-not $seen.EndsWith($Text)) {
+        $read = $Process.StandardOutput.ReadAsync($character, 0, 1)
+        if (-not $read.Wait(15000) -or $read.Result -eq 0) { throw "seam pair did not show '$Text', only '$seen'." }
+        $seen += $character[0]
+    }
+    $seen
+}
+
 function Wait-Exit([Diagnostics.Process] $Process) {
     if (-not $Process.WaitForExit(15000)) { throw 'seam pair did not end.' }
     $Process.ExitCode
@@ -61,7 +72,7 @@ function Wait-Exit([Diagnostics.Process] $Process) {
 
 try {
     foreach ($copy in $copies) { $ports[$copy] = Get-FreePort }
-    $null = Start-App $desktop
+    $desktopApp = Start-App $desktop
     $laptopApp = Start-App $laptop
     Assert-Equal 'No computers are paired. To pair one, run: seam pair' (& $seam computers --instance $desktop) 'list before pairing'
 
@@ -87,9 +98,17 @@ try {
     $laptopApp.WaitForExit()
     Wait-Until 'desktop noticing that the laptop is gone' { (Get-Connections $desktop) -eq "$laptop=False" } -Seconds 15
     if ($OnTheNetwork) { $ports[$laptop] = Get-FreePort }
-    $null = Start-App $laptop
+    $laptopApp = Start-App $laptop
     Wait-Until 'desktop connected again after a restart' { (Get-Connections $desktop) -eq "$laptop=True" }
     Wait-Until 'laptop connected again after a restart' { (Get-Connections $laptop) -eq "$desktop=True" }
+
+    foreach ($crashing in @(@($desktop, $laptop, $desktopApp), @($laptop, $desktop, $laptopApp))) {
+        $copy, $other, $process = $crashing
+        Stop-Process -InputObject $process
+        $process.WaitForExit()
+        $null = Start-App $copy
+        Wait-Until "$copy connected again soon after a crash" { (Get-Connections $copy) -eq "$other=True" } -Seconds 6
+    }
 
     $strangerApp = Start-App $stranger
     $desktopAsTyped = $OnTheNetwork ? $desktop : "127.0.0.1:$($ports[$desktop])"
@@ -98,12 +117,16 @@ try {
     Assert-Equal 'Not paired: the other computer is not waiting to pair, or stopped' $refused.StandardError.ReadToEnd().Trim() 'reason when the desktop is not waiting'
 
     $waiting = Start-Pair $desktop @()
-    $null = Wait-Until 'desktop waiting to pair' { $waiting.StandardOutput.Peek() -ge 0 }
+    $null = Read-Until $waiting 'run: seam pair'
+    $waiting.StandardInput.WriteLine('yes')
     $calling = Start-Pair $stranger @($desktopAsTyped)
+    $question = Read-Until $waiting '[y/N]'
+    Assert-Equal $true ($question -match "\n    \d{3} \d{3}\r?\n\r?\nDoes $stranger show the same code\? \[y/N\]") 'question being shown'
+    $calling.StandardInput.WriteLine('yes')
+    Assert-Equal '' (Get-Connections $stranger) 'computers paired by a yes typed before the code'
     $waiting.StandardInput.WriteLine('no')
     Assert-Equal 1 (Wait-Exit $waiting) 'exit code after saying no'
     Assert-Equal 1 (Wait-Exit $calling) 'exit code when the other side said no'
-    Assert-Equal $true ($waiting.StandardOutput.ReadToEnd() -match "\n    \d{3} \d{3}\r?\n\r?\nDoes $stranger show the same code\? \[y/N\]") 'question being shown'
     Assert-Equal 'Not paired: you said the codes differ' $waiting.StandardError.ReadToEnd().Trim() 'reason after saying no'
     Assert-Equal 'Not paired: the other computer said the codes differ' $calling.StandardError.ReadToEnd().Trim() 'reason when the other side said no'
     Assert-Equal "$laptop=True" (Get-Connections $desktop) 'computers paired with the desktop'
@@ -112,7 +135,7 @@ try {
     $desktopId = (& $seam computers --json --instance $laptop | ConvertFrom-Json)[0].id
     Stop-Process -InputObject $strangerApp
     $strangerApp.WaitForExit()
-    $claim = ConvertTo-Json -AsArray @{ id = $desktopId; name = $desktop; address = "127.0.0.1:$($ports[$desktop])" }
+    $claim = ConvertTo-Json -AsArray @{ id = $desktopId; name = $desktop; addresses = @("127.0.0.1:$($ports[$desktop])") }
     Set-Content -LiteralPath (Join-Path $env:LOCALAPPDATA "Seam/$stranger/paired.json") -Value $claim
     $null = Start-App $stranger
     Start-Sleep -Seconds 5

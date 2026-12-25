@@ -7,7 +7,7 @@ use rustls::{
     sign::CertifiedKey,
 };
 
-use crate::computer::ComputerId;
+use crate::{computer::ComputerId, durable};
 
 const FILE: &str = "identity.key";
 
@@ -23,7 +23,7 @@ impl Identity {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 let created = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
                     .map_err(|_| io::Error::other("cannot create a key"))?;
-                fs::write(&file, created.as_ref())?;
+                durable::replace(&file, created.as_ref())?;
                 created.as_ref().to_vec()
             }
             found => found?,

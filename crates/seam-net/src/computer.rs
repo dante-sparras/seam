@@ -18,7 +18,7 @@ pub struct ComputerName(String);
 pub struct InvalidName;
 
 impl ComputerName {
-    pub fn is(&self, other: &str) -> bool {
+    pub fn matches_ignoring_case(&self, other: &str) -> bool {
         self.0.to_lowercase() == other.to_lowercase()
     }
 

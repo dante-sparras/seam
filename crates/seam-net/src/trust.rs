@@ -6,15 +6,19 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 
-use crate::computer::{ComputerId, ComputerName};
+use crate::{
+    computer::{ComputerId, ComputerName},
+    durable,
+};
 
 const FILE: &str = "paired.json";
+const MOST_ADDRESSES: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Trusted {
     pub id: ComputerId,
     pub name: ComputerName,
-    pub address: SocketAddr,
+    pub addresses: Vec<SocketAddr>,
 }
 
 pub struct TrustedComputers {
@@ -47,19 +51,21 @@ impl TrustedComputers {
         self.replace(computers)
     }
 
-    pub fn moved(&mut self, id: ComputerId, address: SocketAddr) -> io::Result<()> {
+    pub fn reached_at(&mut self, id: ComputerId, address: SocketAddr) -> io::Result<()> {
         let mut computers = self.computers.clone();
         match computers.iter_mut().find(|computer| computer.id == id) {
-            Some(computer) if computer.address != address => computer.address = address,
+            Some(computer) if computer.addresses.first() != Some(&address) => {
+                computer.addresses.retain(|known| *known != address);
+                computer.addresses.insert(0, address);
+                computer.addresses.truncate(MOST_ADDRESSES);
+            }
             _ => return Ok(()),
         }
         self.replace(computers)
     }
 
     fn replace(&mut self, computers: Vec<Trusted>) -> io::Result<()> {
-        let new = self.file.with_extension("new");
-        fs::write(&new, serde_json::to_vec_pretty(&computers)?)?;
-        fs::rename(&new, &self.file)?;
+        durable::replace(&self.file, &serde_json::to_vec_pretty(&computers)?)?;
         self.computers = computers;
         Ok(())
     }

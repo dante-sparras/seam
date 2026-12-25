@@ -16,6 +16,10 @@ _Avoid_: Primary, server, main computer
 The one-time act of making two **Computers** trust each other by comparing a short code shown on both.
 _Avoid_: Linking, registration
 
+**Link**:
+The one encrypted connection that two paired **Computers** keep open.
+_Avoid_: Session, channel, tunnel
+
 **Layout**:
 The arrangement that says which **Computer** lies past each edge of another.
 _Avoid_: Grid, map, topology

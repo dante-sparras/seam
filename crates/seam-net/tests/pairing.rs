@@ -65,6 +65,13 @@ impl Computer {
         shown.await
     }
 
+    fn code_or_nothing(&self) -> String {
+        match self.network.pairing() {
+            PairingState::Compare { code, .. } => code.to_string(),
+            _ => String::new(),
+        }
+    }
+
     async fn answer(&self, codes_match: bool) {
         let code = self.code().await;
         self.network.answer_pairing(&code, codes_match);
@@ -192,6 +199,45 @@ async fn someone_in_the_middle_cannot_show_both_sides_the_same_code() {
         .pair_with(&laptop.address().to_string());
 
     assert_ne!(desktop.code().await, laptop.code().await);
+    fake_laptop.answer(true).await;
+    fake_desktop.answer(true).await;
+    desktop.answer(false).await;
+    laptop.answer(false).await;
+
+    desktop.failure().await;
+    laptop.failure().await;
+    for computer in [&desktop, &laptop, &fake_desktop, &fake_laptop] {
+        assert_eq!(computer.connected(), []);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_that_never_arrives_pairs_neither() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    laptop.network.wait_to_pair();
+    desktop.network.pair_with(&laptop.address().to_string());
+    laptop.code().await;
+    desktop.answer(true).await;
+    sleep(Duration::from_millis(100)).await;
+
+    let desktop = desktop.restart_at(LOOPBACK);
+    laptop
+        .network
+        .answer_pairing(&laptop.code_or_nothing(), true);
+
+    laptop.failure().await;
+    assert_eq!(laptop.connected(), []);
+    assert_eq!(desktop.connected(), []);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_stops_waiting_when_nobody_looks_any_more() {
+    let laptop = Computer::new("laptop");
+    laptop.network.wait_to_pair();
+
+    sleep(Duration::from_secs(6)).await;
+
+    assert_eq!(laptop.failure().await, "nobody was looking at it any more");
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -30,7 +30,9 @@ use crate::{computer::ComputerId, identity::Identity};
 
 const SILENCE_THAT_MEANS_GONE: Duration = Duration::from_secs(9);
 const SIGN_OF_LIFE: Duration = Duration::from_secs(3);
-const STREAMS_PER_CONNECTION: u32 = 16;
+const STREAMS_PER_CONNECTION: u32 = 4;
+const STREAM_WINDOW: u32 = 32 * 1024;
+const CONNECTION_WINDOW: u32 = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Purpose {
@@ -145,7 +147,10 @@ fn transport() -> io::Result<Arc<TransportConfig>> {
         .max_idle_timeout(Some(silence))
         .keep_alive_interval(Some(SIGN_OF_LIFE))
         .max_concurrent_bidi_streams(VarInt::from_u32(STREAMS_PER_CONNECTION))
-        .max_concurrent_uni_streams(VarInt::from_u32(0));
+        .max_concurrent_uni_streams(VarInt::from_u32(0))
+        .stream_receive_window(VarInt::from_u32(STREAM_WINDOW))
+        .receive_window(VarInt::from_u32(CONNECTION_WINDOW))
+        .datagram_receive_buffer_size(None);
     Ok(Arc::new(transport))
 }
 
