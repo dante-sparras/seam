@@ -1,6 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
-use std::{io::Write, time::Duration};
+use std::{
+    io::Write,
+    sync::atomic::{AtomicUsize, Ordering},
+    time::Duration,
+};
 
 use seam_core::Instance;
 use seam_ipc::{
@@ -21,7 +25,7 @@ fn status() -> Status {
 
 fn start(endpoint: &Endpoint<Service>) {
     let listener = Listener::bind(endpoint).unwrap();
-    tokio::spawn(listener.serve(|_| std::future::ready(ServiceReply::Status(status()))));
+    tokio::spawn(listener.serve(|_| std::future::ready(ServiceReply::Status(status()).into())));
 }
 
 fn pipe_path(instance: &Instance) -> String {
@@ -103,4 +107,28 @@ async fn a_program_that_never_answers_is_not_mistaken_for_one_that_is_not_runnin
     let error = ask(&endpoint, &ServiceRequest::Status).await.unwrap_err();
 
     assert!(matches!(error, AskError::TimedOut), "{error:?}");
+}
+
+#[tokio::test]
+async fn callers_that_gave_up_do_not_keep_others_waiting() {
+    let endpoint = Endpoint::service(&instance("gave-up"));
+    let listener = Listener::bind(&endpoint).unwrap();
+    let calls = AtomicUsize::new(0);
+    tokio::spawn(listener.serve(move |_| {
+        let is_early = calls.fetch_add(1, Ordering::Relaxed) < 40;
+        async move {
+            if is_early {
+                std::future::pending::<()>().await;
+            }
+            ServiceReply::Status(status()).into()
+        }
+    }));
+
+    for _ in 0..40 {
+        let request = ask(&endpoint, &ServiceRequest::Status);
+        let gave_up = tokio::time::timeout(Duration::from_millis(20), request).await;
+        assert!(gave_up.is_err());
+    }
+
+    assert!(ask(&endpoint, &ServiceRequest::Status).await.is_ok());
 }

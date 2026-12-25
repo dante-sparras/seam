@@ -3,10 +3,14 @@ use std::process::ExitCode;
 use anyhow::bail;
 use clap::Args;
 use seam_core::{Change, ComputerName, Instance, Permission, Permissions, UnknownPermission};
-use seam_ipc::{Check, Computer};
+use seam_ipc::Computer;
 use serde::Serialize;
 
-use crate::{app::RunningApp, elevation};
+use crate::{
+    app::RunningApp,
+    elevation,
+    obstacle::{deed, explain},
+};
 
 #[derive(Serialize)]
 struct Answer {
@@ -62,12 +66,11 @@ pub async fn check(
 ) -> anyhow::Result<ExitCode> {
     let app = RunningApp::of(instance)?;
     let Computer { id, name, .. } = app.computer(computer).await?;
-    let problem = match app.check(id, permission).await? {
-        Check::Allowed => None,
-        Check::Refused { known_as } => Some(refusal(&name, permission, &known_as)),
-        Check::NotConnected => Some(format!("{name} is not connected")),
-        Check::NoAnswer => Some(format!("{name} did not answer")),
-    };
+    let problem = app
+        .check(id, permission)
+        .await?
+        .err()
+        .map(|obstacle| explain(&name, &obstacle));
     let allowed = problem.is_none();
     if json {
         let answer = Answer {
@@ -87,22 +90,6 @@ pub async fn check(
     } else {
         ExitCode::FAILURE
     })
-}
-
-fn refusal(computer: &ComputerName, permission: Permission, known_as: &ComputerName) -> String {
-    format!(
-        "{computer} does not let this computer {}. To allow it, run this on {computer}: \
-         seam allow \"{known_as}\" {permission}",
-        deed(permission)
-    )
-}
-
-fn deed(permission: Permission) -> &'static str {
-    match permission {
-        Permission::See => "see it",
-        Permission::Control => "control it",
-        Permission::SecureDesktop => "use its login screen and approval prompts",
-    }
 }
 
 pub fn in_words(permissions: &Permissions) -> String {

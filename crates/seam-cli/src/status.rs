@@ -76,7 +76,7 @@ fn condition<R>(
 ) -> Condition {
     let unknown = |problem: String| Condition::Unknown { problem };
     match answer {
-        Ok(Answer { reply, from }) => match status_in(reply) {
+        Ok(Answer { reply, from, .. }) => match status_in(reply) {
             Some(status) => Condition::Running {
                 version: status.version,
                 pid: status.pid,

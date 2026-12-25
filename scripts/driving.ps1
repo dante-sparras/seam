@@ -115,3 +115,41 @@ function Connect-Copies([string] $Caller, [string] $Waiter, [string] $WaiterAddr
         (Get-Connections $Caller) -eq "$Waiter=True" -and (Get-Connections $Waiter) -eq "$Caller=True"
     }
 }
+
+$identity = [Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()
+$isAdministrator = $identity.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+
+function Initialize-Question {
+    Add-Type -Namespace Seam -Name Question -MemberDefinition @'
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string type, string title);
+[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetDlgItemTextW(IntPtr dialog, int item, System.Text.StringBuilder text, int length);
+[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr first, IntPtr second);
+'@
+}
+
+function Invoke-Allow([string] $Computer, [string] $Instance, [string[]] $Permissions, [bool] $SayYes) {
+    $start = [Diagnostics.ProcessStartInfo]::new($seam)
+    foreach ($argument in @('allow', $Computer) + $Permissions + @('--instance', $Instance)) { $start.ArgumentList.Add($argument) }
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $started.Add($process)
+
+    $deadline = [DateTime]::UtcNow.AddSeconds(15)
+    do {
+        if ($process.HasExited) { throw "seam allow ended without a question: $($process.StandardError.ReadToEnd())" }
+        if ([DateTime]::UtcNow -gt $deadline) { throw 'seam allow showed no question.' }
+        Start-Sleep -Milliseconds 100
+        $dialog = [Seam.Question]::FindWindowW('#32770', 'Seam')
+    } while ($dialog -eq [IntPtr]::Zero)
+    $text = [Text.StringBuilder]::new(2000)
+    $null = [Seam.Question]::GetDlgItemTextW($dialog, 0xFFFF, $text, $text.Capacity)
+    $yes, $no = 6, 7
+    $null = [Seam.Question]::PostMessageW($dialog, 0x0111, [IntPtr]($SayYes ? $yes : $no), [IntPtr]::Zero)
+    [pscustomobject]@{
+        Question = $text.ToString()
+        Exit = Wait-Exit $process
+        Output = $process.StandardOutput.ReadToEnd().Trim()
+        Problem = $process.StandardError.ReadToEnd().Trim()
+    }
+}

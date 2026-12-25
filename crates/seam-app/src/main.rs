@@ -1,15 +1,19 @@
+mod this_computer;
+
 use std::{net::SocketAddr, path::PathBuf, sync::Arc};
 
 use anyhow::Context;
 use clap::Parser;
-use seam_core::{ComputerName, Instance, PermissionStore};
+use seam_core::{ComputerName, Instance, Obstacle, PermissionStore};
 use seam_ipc::{
-    AppReply, AppRequest, Check, Computer, Endpoint, Listener, Pairing, Status, current_account,
+    Answered, AppReply, AppRequest, Computer, Endpoint, Listener, Pairing, Status, current_account,
 };
 use seam_net::{
-    DEFAULT_PORT, Network, PairedComputer, PairingState, RemoteError, RemoteReply, RemoteRequest,
+    DEFAULT_PORT, Network, PairedComputer, PairingState, RemoteAnswer, RemoteReply, RemoteRequest,
     Settings,
 };
+
+use this_computer::SignedInComputer;
 
 #[derive(Parser)]
 #[command(version, about = "The part of Seam that runs as the signed-in person")]
@@ -45,12 +49,13 @@ async fn main() -> anyhow::Result<()> {
     let endpoint = Endpoint::app(&instance, &current_account()?);
     let listener =
         Listener::bind(&endpoint).with_context(|| format!("cannot start instance {instance}"))?;
-    let store = PermissionStore::of(&instance);
     let network = Arc::new(Network::start(Settings {
         folder: data_folder(&instance)?,
         name,
         listen,
-        permissions_of: Box::new(move |computer| store.permissions_of(computer)),
+        this_computer: Box::new(SignedInComputer {
+            permissions: PermissionStore::of(&instance),
+        }),
     })?);
     listener
         .serve(move |request| {
@@ -66,42 +71,61 @@ fn data_folder(instance: &Instance) -> anyhow::Result<PathBuf> {
     Ok(PathBuf::from(local).join("Seam").join(instance.to_string()))
 }
 
-async fn answer(network: &Network, request: AppRequest) -> AppReply {
-    match request {
-        AppRequest::Status => {
-            return AppReply::Status(Status::of_this_process(env!("CARGO_PKG_VERSION")));
-        }
+async fn answer(network: &Network, request: AppRequest) -> Answered<AppReply> {
+    let reply = match request {
+        AppRequest::Status => AppReply::Status(Status::of_this_process(env!("CARGO_PKG_VERSION"))),
         AppRequest::ThisComputer => {
             let (name, id) = network.this_computer();
-            return AppReply::ThisComputer {
+            AppReply::ThisComputer {
                 name: name.clone(),
                 id,
-            };
+            }
         }
         AppRequest::Computers => {
             let computers = network.computers().into_iter().map(describe_computer);
-            return AppReply::Computers(computers.collect());
+            AppReply::Computers(computers.collect())
         }
         AppRequest::Check {
             computer,
             permission,
         } => {
             let request = RemoteRequest::Check { permission };
-            let answer = network.ask(computer, &request).await;
-            return AppReply::Check(match answer {
-                Ok(RemoteReply::Allowed) => Check::Allowed,
-                Err(RemoteError::Refused { known_as }) => Check::Refused { known_as },
-                Err(RemoteError::NotConnected) => Check::NotConnected,
-                Err(RemoteError::NoAnswer) => Check::NoAnswer,
-            });
+            AppReply::Check(network.ask(computer, &request).await.map(|_| ()))
         }
-        AppRequest::WaitToPair => network.wait_to_pair(),
-        AppRequest::PairWith { computer } => network.pair_with(&computer),
+        AppRequest::Screenshot { computer, monitor } => {
+            let request = RemoteRequest::Screenshot { monitor };
+            match network.ask(computer, &request).await {
+                Ok(RemoteAnswer {
+                    reply: RemoteReply::Screenshot(screenshot),
+                    payload,
+                }) => {
+                    return Answered {
+                        reply: AppReply::Screenshot(Ok(screenshot)),
+                        payload,
+                    };
+                }
+                Ok(_) => AppReply::Screenshot(Err(Obstacle::NoAnswer)),
+                Err(obstacle) => AppReply::Screenshot(Err(obstacle)),
+            }
+        }
+        AppRequest::WaitToPair => {
+            network.wait_to_pair();
+            pairing_on(network)
+        }
+        AppRequest::PairWith { computer } => {
+            network.pair_with(&computer);
+            pairing_on(network)
+        }
         AppRequest::AnswerPairing { code, codes_match } => {
             network.answer_pairing(&code, codes_match);
+            pairing_on(network)
         }
-        AppRequest::Pairing => {}
-    }
+        AppRequest::Pairing => pairing_on(network),
+    };
+    reply.into()
+}
+
+fn pairing_on(network: &Network) -> AppReply {
     AppReply::Pairing(describe_pairing(network.pairing()))
 }
 

@@ -1,20 +1,63 @@
 #![allow(clippy::unwrap_used)]
 
 use std::{
-    net::SocketAddr,
-    sync::{Arc, Mutex},
+    net::{SocketAddr, UdpSocket},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU16, Ordering},
+    },
     time::Duration,
 };
 
-use seam_core::{Permission, Permissions};
-use seam_net::{Network, PairingState, RemoteError, RemoteReply, RemoteRequest, Settings};
+use seam_core::{ComputerId, Monitor, Obstacle, Permission, Permissions, Screenshot};
+use seam_net::{
+    Answering, Network, PairingState, RemoteAnswer, RemoteReply, RemoteRequest, Settings,
+    ThisComputer,
+};
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
 
-const LOOPBACK: &str = "127.0.0.1:0";
+const TIME_FOR_QUIC_TO_LET_GO_OF_THE_PORT: Duration = Duration::from_secs(10);
+const FIRST_PORT: u16 = 20_000;
+const PORTS_PER_RUN: u16 = 200;
 const LONG_ENOUGH_TO_DIAL_TWICE: Duration = Duration::from_secs(5);
 
 type Allowed = Arc<Mutex<Permissions>>;
+
+struct Pretend(Allowed);
+
+impl ThisComputer for Pretend {
+    fn permissions_of(&self, _: ComputerId) -> Permissions {
+        self.0.lock().unwrap().clone()
+    }
+
+    fn take_screenshot(&self, monitor: Option<u32>) -> Answering {
+        Box::pin(async move {
+            match monitor {
+                None => Ok(picture()),
+                Some(_) => Err("there is no\u{1b}[31m such monitor".to_owned()),
+            }
+        })
+    }
+}
+
+fn picture() -> RemoteAnswer {
+    let monitor = Monitor {
+        number: 1,
+        left: 0,
+        top: 0,
+        width: 3840,
+        height: 2160,
+        is_primary: true,
+    };
+    RemoteAnswer {
+        reply: RemoteReply::Screenshot(Screenshot {
+            monitor,
+            monitors: vec![monitor],
+        }),
+        payload: (0..12_000_000_u32).map(|byte| byte as u8).collect(),
+    }
+}
 
 struct Computer {
     allowed: Allowed,
@@ -28,11 +71,8 @@ impl Computer {
         let folder = tempfile::tempdir().unwrap();
         let allowed = Allowed::default();
         let network = Network::start(Settings {
-            permissions_of: {
-                let allowed = Arc::clone(&allowed);
-                Box::new(move |_| allowed.lock().unwrap().clone())
-            },
-            ..settings(&folder, name, LOOPBACK)
+            this_computer: Box::new(Pretend(Arc::clone(&allowed))),
+            ..settings(&folder, name, &own_address())
         })
         .unwrap();
         Self {
@@ -113,18 +153,30 @@ impl Computer {
     }
 }
 
-fn start(folder: &TempDir, name: &str, address: &str) -> Network {
-    Network::start(settings(folder, name, address)).unwrap()
+fn own_address() -> String {
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    let run = (std::process::id() % 100) as u16;
+    loop {
+        let port = FIRST_PORT + run * PORTS_PER_RUN + NEXT.fetch_add(1, Ordering::Relaxed);
+        let address = format!("127.0.0.1:{port}");
+        if UdpSocket::bind(&address).is_ok() {
+            return address;
+        }
+    }
 }
 
 fn start_when_free(folder: &TempDir, name: &str, address: &str) -> Network {
-    for _ in 0..100 {
-        if let Ok(network) = Network::start(settings(folder, name, address)) {
-            return network;
+    let asked = std::time::Instant::now();
+    loop {
+        match Network::start(settings(folder, name, address)) {
+            Ok(network) => return network,
+            Err(error) => assert!(
+                asked.elapsed() < TIME_FOR_QUIC_TO_LET_GO_OF_THE_PORT,
+                "{error}"
+            ),
         }
         std::thread::sleep(Duration::from_millis(20));
     }
-    start(folder, name, address)
 }
 
 fn settings(folder: &TempDir, name: &str, address: &str) -> Settings {
@@ -132,7 +184,7 @@ fn settings(folder: &TempDir, name: &str, address: &str) -> Settings {
         folder: folder.path().to_owned(),
         name: name.parse().unwrap(),
         listen: address.parse().unwrap(),
-        permissions_of: Box::new(|_| Permissions::new()),
+        this_computer: Box::new(Pretend(Allowed::default())),
     }
 }
 
@@ -173,7 +225,7 @@ async fn a_computer_that_moved_is_found_by_the_one_that_did_not() {
     let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
     pair(&desktop, &laptop).await;
 
-    let laptop = laptop.restart_at(LOOPBACK);
+    let laptop = laptop.restart_at(&own_address());
 
     laptop.until_connected_to("desktop").await;
     desktop.until_connected_to("laptop").await;
@@ -240,7 +292,7 @@ async fn a_yes_that_never_arrives_pairs_neither() {
     desktop.answer(true).await;
     sleep(Duration::from_millis(100)).await;
 
-    let desktop = desktop.restart_at(LOOPBACK);
+    let desktop = desktop.restart_at(&own_address());
     laptop
         .network
         .answer_pairing(&laptop.code_or_nothing(), true);
@@ -357,8 +409,9 @@ async fn an_answer_about_an_older_code_counts_for_nothing() {
     assert_eq!(laptop.connected(), []);
 }
 
-fn refused(known_as: &str) -> Result<RemoteReply, RemoteError> {
-    Err(RemoteError::Refused {
+fn refused(permission: Permission, known_as: &str) -> Result<RemoteAnswer, Obstacle> {
+    Err(Obstacle::Refused {
+        permission,
         known_as: known_as.parse().unwrap(),
     })
 }
@@ -373,12 +426,21 @@ async fn a_paired_computer_may_do_only_what_the_other_allows_right_now() {
         desktop.network.ask(laptop_id, &request).await
     };
 
-    assert_eq!(ask(Permission::See).await, refused("desktop"));
+    assert_eq!(
+        ask(Permission::See).await,
+        refused(Permission::See, "desktop")
+    );
     laptop.allowed.lock().unwrap().insert(Permission::See);
-    assert_eq!(ask(Permission::See).await, Ok(RemoteReply::Allowed));
-    assert_eq!(ask(Permission::Control).await, refused("desktop"));
+    assert_eq!(ask(Permission::See).await, Ok(RemoteReply::Allowed.into()));
+    assert_eq!(
+        ask(Permission::Control).await,
+        refused(Permission::Control, "desktop")
+    );
     laptop.allowed.lock().unwrap().clear();
-    assert_eq!(ask(Permission::See).await, refused("desktop"));
+    assert_eq!(
+        ask(Permission::See).await,
+        refused(Permission::See, "desktop")
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -394,7 +456,7 @@ async fn being_allowed_does_not_work_the_other_way_around() {
 
     assert_eq!(
         laptop.network.ask(desktop_id, &request).await,
-        refused("laptop")
+        refused(Permission::See, "laptop")
     );
 }
 
@@ -413,7 +475,7 @@ async fn a_renamed_computer_is_told_the_name_the_other_still_uses() {
 
     assert_eq!(
         desktop.network.ask(laptop_id, &request).await,
-        refused("desktop")
+        refused(Permission::See, "desktop")
     );
 }
 
@@ -434,6 +496,54 @@ async fn a_computer_that_is_gone_is_not_connected() {
 
     assert_eq!(
         desktop.network.ask(laptop_id, &request).await,
-        Err(RemoteError::NotConnected)
+        Err(Obstacle::NotConnected)
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_large_picture_arrives_whole_only_when_seeing_is_allowed() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+    let laptop_id = laptop.network.this_computer().1;
+    let look = async |monitor| {
+        let request = RemoteRequest::Screenshot { monitor };
+        desktop.network.ask(laptop_id, &request).await
+    };
+
+    laptop.allowed.lock().unwrap().insert(Permission::Control);
+    assert_eq!(look(None).await, refused(Permission::See, "desktop"));
+    laptop.allowed.lock().unwrap().insert(Permission::See);
+
+    let seen = look(None)
+        .await
+        .map(|answer| (answer.reply, answer.payload.len()));
+    assert_eq!(seen, Ok((picture().reply, picture().payload.len())));
+    assert!(look(None).await == Ok(picture()));
+    assert_eq!(
+        look(Some(2)).await,
+        Err(Obstacle::Failed {
+            reason: "there is no [31m such monitor".to_owned()
+        })
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn nothing_is_cut_off_while_two_new_links_become_one() {
+    let mut rounds = tokio::task::JoinSet::new();
+    for _ in 0..12 {
+        rounds.spawn(async {
+            let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+            laptop.allowed.lock().unwrap().insert(Permission::See);
+            pair(&desktop, &laptop).await;
+            let laptop_id = laptop.network.this_computer().1;
+            let request = RemoteRequest::Screenshot { monitor: None };
+            for _ in 0..3 {
+                let answer = desktop.network.ask(laptop_id, &request).await;
+                assert_eq!(answer.map(|answer| answer.payload.len()), Ok(12_000_000));
+            }
+        });
+    }
+    while let Some(round) = rounds.join_next().await {
+        round.unwrap();
+    }
 }

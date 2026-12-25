@@ -1,0 +1,130 @@
+#requires -Version 7.0
+Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+Add-Type -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+
+namespace Seam
+{
+    public static class Display
+    {
+        [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+        struct Mode
+        {
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Device;
+            public ushort Specification, Driver, Size, Extra;
+            public uint Fields;
+            public int X, Y;
+            public uint Orientation, FixedOutput;
+            public short Color, Duplex, YResolution, TrueType, Collate;
+            [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)] public string Form;
+            public ushort LogicalPixels;
+            public uint BitsPerPixel, Width, Height, Flags, Frequency, IcmMethod, IcmIntent, Media, Dither, Reserved1, Reserved2, PanningWidth, PanningHeight;
+        }
+
+        [StructLayout(LayoutKind.Sequential)] struct Point { public int X, Y; }
+        [StructLayout(LayoutKind.Sequential)] struct Adapter { public uint Low; public int High; }
+        [StructLayout(LayoutKind.Sequential)] struct Scale { public int Type; public uint Size; public Adapter Adapter; public uint Source; public int Steps; }
+
+        [DllImport("user32", CharSet = CharSet.Unicode)] static extern bool EnumDisplaySettingsW(string device, int number, ref Mode mode);
+        [DllImport("user32", CharSet = CharSet.Unicode)] static extern int ChangeDisplaySettingsW(ref Mode mode, uint flags);
+        [DllImport("user32")] static extern int GetDisplayConfigBufferSizes(uint flags, out uint paths, out uint modes);
+        [DllImport("user32")] static extern int QueryDisplayConfig(uint flags, ref uint pathCount, byte[] paths, ref uint modeCount, byte[] modes, IntPtr topology);
+        [DllImport("user32")] static extern int DisplayConfigSetDeviceInfo(ref Scale scale);
+        [DllImport("user32")] static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+        [DllImport("user32")] static extern IntPtr MonitorFromPoint(Point point, uint flags);
+        [DllImport("shcore")] static extern int GetDpiForMonitor(IntPtr monitor, int type, out uint x, out uint y);
+        [DllImport("user32")] static extern IntPtr WindowFromPoint(Point point);
+
+        const uint OnlyActivePaths = 2;
+
+        public static void UsePhysicalPixels()
+        {
+            SetThreadDpiAwarenessContext((IntPtr)(-4));
+        }
+
+        public static string PrimarySize()
+        {
+            var mode = new Mode();
+            mode.Size = (ushort)Marshal.SizeOf(typeof(Mode));
+            EnumDisplaySettingsW(null, -1, ref mode);
+            return mode.Width + "x" + mode.Height;
+        }
+
+        public static uint PrimaryDpi()
+        {
+            uint x, y;
+            GetDpiForMonitor(MonitorFromPoint(new Point(), 1), 0, out x, out y);
+            return x;
+        }
+
+        public static int Resize(uint width, uint height)
+        {
+            var mode = new Mode();
+            mode.Size = (ushort)Marshal.SizeOf(typeof(Mode));
+            EnumDisplaySettingsW(null, -1, ref mode);
+            mode.Width = width;
+            mode.Height = height;
+            mode.Fields = 0x180000;
+            return ChangeDisplaySettingsW(ref mode, 0);
+        }
+
+        public static int SetScaleSteps(int steps)
+        {
+            uint pathCount, modeCount;
+            GetDisplayConfigBufferSizes(OnlyActivePaths, out pathCount, out modeCount);
+            var paths = new byte[pathCount * 72];
+            var modes = new byte[modeCount * 64];
+            QueryDisplayConfig(OnlyActivePaths, ref pathCount, paths, ref modeCount, modes, IntPtr.Zero);
+            var scale = new Scale();
+            scale.Type = -4;
+            scale.Size = (uint)Marshal.SizeOf(typeof(Scale));
+            scale.Adapter.Low = BitConverter.ToUInt32(paths, 0);
+            scale.Adapter.High = BitConverter.ToInt32(paths, 4);
+            scale.Source = BitConverter.ToUInt32(paths, 8);
+            scale.Steps = steps;
+            return DisplayConfigSetDeviceInfo(ref scale);
+        }
+
+        public static bool Hits(IntPtr window, int x, int y)
+        {
+            return WindowFromPoint(new Point { X = x, Y = y }) == window;
+        }
+    }
+}
+'@
+
+[Seam.Display]::UsePhysicalPixels()
+
+function Get-PrimaryMonitorSize { [Seam.Display]::PrimarySize() }
+
+function Set-Display([int] $Width, [int] $Height, [int] $Percent) {
+    $null = [Seam.Display]::Resize($Width, $Height)
+    $null = [Seam.Display]::SetScaleSteps(($Percent - 100) / 25)
+    Wait-Until "display at ${Width}x$Height and $Percent%" {
+        [Seam.Display]::UsePhysicalPixels()
+        (Get-PrimaryMonitorSize) -eq "${Width}x$Height" -and [Seam.Display]::PrimaryDpi() -eq 96 * $Percent / 100
+    }
+}
+
+function Show-Square([int] $Left, [int] $Top, [int] $Width, [int] $Height) {
+    [Seam.Display]::UsePhysicalPixels()
+    $form = [Windows.Forms.Form]::new()
+    $form.AutoScaleMode = 'None'
+    $form.FormBorderStyle = 'None'
+    $form.StartPosition = 'Manual'
+    $form.ShowInTaskbar = $false
+    $form.TopMost = $true
+    $form.BackColor = [Drawing.Color]::FromArgb(18, 171, 52)
+    $form.Show()
+    $form.SetBounds($Left, $Top, $Width, $Height)
+    $form.Refresh()
+    [Windows.Forms.Application]::DoEvents()
+    Start-Sleep -Milliseconds 500
+    [Windows.Forms.Application]::DoEvents()
+    $form
+}
+
+function Test-PointHits([Windows.Forms.Form] $Form, [int] $X, [int] $Y) {
+    [Seam.Display]::Hits($Form.Handle, $X, $Y)
+}

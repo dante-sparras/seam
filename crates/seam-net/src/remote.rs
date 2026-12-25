@@ -1,17 +1,27 @@
-use seam_core::{ComputerName, Permission};
+use std::{pin::Pin, time::Duration};
+
+use seam_core::{ComputerId, Permission, Permissions, Screenshot};
 use serde::{Deserialize, Serialize};
-use thiserror::Error;
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RemoteRequest {
     Check { permission: Permission },
+    Screenshot { monitor: Option<u32> },
 }
 
 impl RemoteRequest {
     pub fn needs(&self) -> Permission {
         match self {
             Self::Check { permission } => *permission,
+            Self::Screenshot { .. } => Permission::See,
+        }
+    }
+
+    pub(crate) fn time_to_answer(&self) -> Duration {
+        match self {
+            Self::Check { .. } => Duration::from_secs(2),
+            Self::Screenshot { .. } => Duration::from_secs(15),
         }
     }
 }
@@ -20,14 +30,27 @@ impl RemoteRequest {
 #[serde(rename_all = "snake_case")]
 pub enum RemoteReply {
     Allowed,
+    Screenshot(Screenshot),
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Error)]
-pub enum RemoteError {
-    #[error("the computer is not connected")]
-    NotConnected,
-    #[error("the computer does not allow this")]
-    Refused { known_as: ComputerName },
-    #[error("the computer did not answer")]
-    NoAnswer,
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RemoteAnswer {
+    pub reply: RemoteReply,
+    pub payload: Vec<u8>,
+}
+
+impl From<RemoteReply> for RemoteAnswer {
+    fn from(reply: RemoteReply) -> Self {
+        Self {
+            reply,
+            payload: Vec::new(),
+        }
+    }
+}
+
+pub type Answering = Pin<Box<dyn Future<Output = Result<RemoteAnswer, String>> + Send>>;
+
+pub trait ThisComputer: Send + Sync + 'static {
+    fn permissions_of(&self, other: ComputerId) -> Permissions;
+    fn take_screenshot(&self, monitor: Option<u32>) -> Answering;
 }

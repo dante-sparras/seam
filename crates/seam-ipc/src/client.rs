@@ -10,16 +10,16 @@ use windows::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_PIPE_BUSY};
 
 use crate::{
     endpoint::Endpoint,
-    message::{Program, receive, send},
+    message::{Answered, Program, receive_answered, send},
     win32::{Account, connect, current_account, owner_of},
 };
 
-const TIME_TO_ANSWER: Duration = Duration::from_secs(3);
 const BUSY_PAUSE: Duration = Duration::from_millis(20);
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct Answer<R> {
     pub reply: R,
+    pub payload: Vec<u8>,
     pub from: Account,
 }
 
@@ -29,7 +29,7 @@ pub enum AskError {
     NotRunning,
     #[error("another account, {0}, has taken its place")]
     Impostor(Account),
-    #[error("no answer within {} seconds", TIME_TO_ANSWER.as_secs())]
+    #[error("no answer in time")]
     TimedOut,
     #[error(transparent)]
     Io(#[from] io::Error),
@@ -39,7 +39,7 @@ pub async fn ask<P: Program>(
     endpoint: &Endpoint<P>,
     request: &P::Request,
 ) -> Result<Answer<P::Reply>, AskError> {
-    timeout(TIME_TO_ANSWER, exchange(endpoint, request))
+    timeout(P::time_to_answer(request), exchange(endpoint, request))
         .await
         .map_err(|_| AskError::TimedOut)?
 }
@@ -56,8 +56,12 @@ async fn exchange<P: Program>(
 
     let mut pipe = BufReader::new(pipe);
     send(&mut pipe, request).await?;
-    let reply = receive(&mut pipe).await?;
-    Ok(Answer { reply, from })
+    let Answered { reply, payload } = receive_answered(&mut pipe).await?;
+    Ok(Answer {
+        reply,
+        payload,
+        from,
+    })
 }
 
 async fn connect_when_free<P: Program>(

@@ -16,6 +16,7 @@ crates/
 ├── seam-core/      # what the others share: computers, instances, permissions
 ├── seam-ipc/       # how the programs on one computer talk: names, messages, named pipes
 ├── seam-net/       # how computers talk: identity, pairing, discovery, encrypted links
+├── seam-screen/    # monitors and pictures of them
 ├── seam-cli/       # seam.exe, what people and agents run
 ├── seam-app/       # runs as the signed-in person
 └── seam-service/   # runs as SYSTEM, and does only what the app cannot

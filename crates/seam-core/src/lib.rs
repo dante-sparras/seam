@@ -1,12 +1,16 @@
 mod computer;
 mod durable;
 mod instance;
+mod monitor;
+mod obstacle;
 mod permissions;
 mod program_files;
 
 pub use computer::{ComputerId, ComputerName, InvalidId, InvalidName};
 pub use durable::replace_file;
 pub use instance::{Instance, InvalidInstance};
+pub use monitor::{Monitor, Screenshot};
+pub use obstacle::{LONGEST_REQUEST, Obstacle};
 pub use permissions::{
     Change, ChangeablePermissions, Permission, PermissionStore, Permissions, UnknownPermission,
 };

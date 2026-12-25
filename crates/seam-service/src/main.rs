@@ -80,7 +80,7 @@ fn run_until(
             .with_context(|| format!("cannot start instance {instance}"))?;
         on_ready()?;
         tokio::select! {
-            result = listener.serve(|request| std::future::ready(handle(request))) => result?,
+            result = listener.serve(|request| std::future::ready(handle(request).into())) => result?,
             () = stop => {}
         }
         Ok(())
