@@ -4,3 +4,4 @@ Every user-facing feature, with the driver that proves it. CI runs every driver.
 
 | Feature | What a user does |
 | --- | --- |
+| [status](status.md) | Asks whether Seam's app and service are running on this computer |

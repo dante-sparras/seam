@@ -2,7 +2,7 @@
 
 Seam replaces Synergy for daily use on Windows 11, and lets agents see and control the same computers. The [glossary](GLOSSARY.md) defines the terms.
 
-Nothing here is built yet. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
+So far only `seam status` is built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
 
 ## Scope
 
@@ -82,7 +82,7 @@ idle_seconds = 3
 
 ## Testing
 
-- CI runs two copies of Seam against each other on one Windows runner.
+- CI runs two copies of Seam against each other on one Windows runner. The runner has a signed-in desktop that programs can see and control, but both copies share its one pointer. Tests that need two pointers use virtual machines.
 - The secure desktop is tested in Hyper-V virtual machines on the desktop computer, never on the computer someone is using.
 - The laptop is only for final checks, after asking.
 
@@ -96,5 +96,4 @@ v1 is done when both are true:
 ## Open questions
 
 - Which keys are the default stop hotkey? Settle before the stop hotkey is built.
-- Can a hosted GitHub runner show a desktop that both copies can control? Settle in the first CI work. If not, CI needs another runner.
 - How does background control reach windows run as administrator? cua-driver cannot when it runs as a normal user. Settle in milestone 2.

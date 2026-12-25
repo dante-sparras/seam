@@ -16,3 +16,19 @@ updates:
         update-types:
           - minor
           - patch
+  - package-ecosystem: cargo
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+      include: scope
+    groups:
+      crates:
+        patterns:
+          - "*"
+        update-types:
+          - minor
+          - patch
