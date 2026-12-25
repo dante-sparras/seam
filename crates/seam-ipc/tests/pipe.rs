@@ -21,7 +21,7 @@ fn status() -> Status {
 
 fn start(endpoint: &Endpoint<Service>) {
     let listener = Listener::bind(endpoint).unwrap();
-    tokio::spawn(listener.serve(|_| std::future::ready(ServiceReply::Status(status()))));
+    tokio::spawn(listener.serve(|_| std::future::ready(ServiceReply::Status(status()).into())));
 }
 
 fn pipe_path(instance: &Instance) -> String {

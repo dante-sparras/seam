@@ -1,8 +1,10 @@
 use anyhow::{Context, bail};
-use seam_core::{ComputerId, Instance, Permission};
+use seam_core::{ComputerId, Instance, Obstacle, Permission, Screenshot};
 use seam_ipc::{
-    App, AppReply, AppRequest, Check, Computer, Endpoint, Pairing, ask, current_account,
+    Answer, App, AppReply, AppRequest, Computer, Endpoint, Pairing, ask, current_account,
 };
+
+const UNREACHABLE: &str = "cannot reach the Seam app on this computer";
 
 pub struct RunningApp(Endpoint<App>);
 
@@ -38,13 +40,26 @@ impl RunningApp {
         &self,
         computer: ComputerId,
         permission: Permission,
-    ) -> anyhow::Result<Check> {
+    ) -> anyhow::Result<Result<(), Obstacle>> {
         let request = AppRequest::Check {
             computer,
             permission,
         };
         match self.ask(&request).await? {
-            AppReply::Check(check) => Ok(check),
+            AppReply::Check(result) => Ok(result),
+            other => bail!("the app gave an unexpected answer: {other:?}"),
+        }
+    }
+
+    pub async fn screenshot(
+        &self,
+        computer: ComputerId,
+        monitor: Option<u32>,
+    ) -> anyhow::Result<Result<(Screenshot, Vec<u8>), Obstacle>> {
+        let request = AppRequest::Screenshot { computer, monitor };
+        let Answer { reply, payload, .. } = ask(&self.0, &request).await.context(UNREACHABLE)?;
+        match reply {
+            AppReply::Screenshot(result) => Ok(result.map(|screenshot| (screenshot, payload))),
             other => bail!("the app gave an unexpected answer: {other:?}"),
         }
     }
@@ -57,9 +72,6 @@ impl RunningApp {
     }
 
     async fn ask(&self, request: &AppRequest) -> anyhow::Result<AppReply> {
-        let answer = ask(&self.0, request).await;
-        Ok(answer
-            .context("cannot reach the Seam app on this computer")?
-            .reply)
+        Ok(ask(&self.0, request).await.context(UNREACHABLE)?.reply)
     }
 }

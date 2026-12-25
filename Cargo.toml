@@ -13,6 +13,7 @@ publish = false
 seam-core = { path = "crates/seam-core" }
 seam-ipc = { path = "crates/seam-ipc" }
 seam-net = { path = "crates/seam-net" }
+seam-screen = { path = "crates/seam-screen" }
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 serde = { version = "1.0.230", features = ["derive"] }

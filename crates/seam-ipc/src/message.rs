@@ -1,6 +1,6 @@
-use std::io;
+use std::{io, time::Duration};
 
-use seam_core::{ComputerId, ComputerName, Permission, Permissions};
+use seam_core::{ComputerId, ComputerName, Obstacle, Permission, Permissions, Screenshot};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
@@ -9,6 +9,10 @@ const LONGEST_MESSAGE: u64 = 64 * 1024;
 pub trait Program {
     type Request: Serialize + DeserializeOwned + Send + Sync;
     type Reply: Serialize + DeserializeOwned + Send + Sync;
+
+    fn time_to_answer(_: &Self::Request) -> Duration {
+        Duration::from_secs(3)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,6 +21,13 @@ pub enum App {}
 impl Program for App {
     type Request = AppRequest;
     type Reply = AppReply;
+
+    fn time_to_answer(request: &AppRequest) -> Duration {
+        match request {
+            AppRequest::Screenshot { .. } => Duration::from_secs(25),
+            _ => Duration::from_secs(3),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -46,6 +57,10 @@ pub enum AppRequest {
         computer: ComputerId,
         permission: Permission,
     },
+    Screenshot {
+        computer: ComputerId,
+        monitor: Option<u32>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -55,7 +70,8 @@ pub enum AppReply {
     ThisComputer { name: ComputerName, id: ComputerId },
     Computers(Vec<Computer>),
     Pairing(Pairing),
-    Check(Check),
+    Check(Result<(), Obstacle>),
+    Screenshot(Result<Screenshot, Obstacle>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -76,15 +92,6 @@ pub struct Computer {
     pub name: ComputerName,
     pub connected: bool,
     pub may: Permissions,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Check {
-    Allowed,
-    Refused { known_as: ComputerName },
-    NotConnected,
-    NoAnswer,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -113,6 +120,21 @@ impl Status {
     }
 }
 
+#[derive(Debug, PartialEq, Eq)]
+pub struct Answered<R> {
+    pub reply: R,
+    pub payload: Vec<u8>,
+}
+
+impl<R> From<R> for Answered<R> {
+    fn from(reply: R) -> Self {
+        Self {
+            reply,
+            payload: Vec::new(),
+        }
+    }
+}
+
 pub(crate) async fn send(
     pipe: &mut (impl AsyncWrite + Unpin),
     message: &impl Serialize,
@@ -131,4 +153,27 @@ pub(crate) async fn receive<M: DeserializeOwned>(
         .read_until(b'\n', &mut line)
         .await?;
     Ok(serde_json::from_slice(&line)?)
+}
+
+pub(crate) async fn send_answered<R: Serialize>(
+    pipe: &mut (impl AsyncWrite + Unpin),
+    answered: &Answered<R>,
+) -> io::Result<()> {
+    send(pipe, &answered.reply).await?;
+    pipe.write_u64(answered.payload.len() as u64).await?;
+    pipe.write_all(&answered.payload).await?;
+    pipe.flush().await
+}
+
+pub(crate) async fn receive_answered<R: DeserializeOwned>(
+    pipe: &mut (impl AsyncBufRead + Unpin),
+) -> io::Result<Answered<R>> {
+    let reply = receive(pipe).await?;
+    let length = pipe.read_u64().await?;
+    let mut payload = Vec::new();
+    pipe.take(length).read_to_end(&mut payload).await?;
+    if payload.len() as u64 != length {
+        return Err(io::ErrorKind::UnexpectedEof.into());
+    }
+    Ok(Answered { reply, payload })
 }

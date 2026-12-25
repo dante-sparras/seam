@@ -2,7 +2,7 @@
 
 Seam replaces Synergy for daily use on Windows 11, and lets agents see and control the same computers. The [glossary](GLOSSARY.md) defines the terms.
 
-So far `seam status`, pairing, the connection between paired computers and permissions are built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
+So far `seam status`, pairing, the connection between paired computers, permissions and screenshots are built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
 
 ## Scope
 
@@ -34,7 +34,7 @@ Sharing behaves like Synergy. Where this page is silent, match Synergy, using th
 An agent names the computer it means in every command. It can:
 
 1. List the computers, and see which one has the shared pointer and where the person is active.
-2. Take a screenshot.
+2. Take a screenshot of one monitor, with one pixel for each pixel of the monitor. A position in the picture is the position to click on that monitor, whatever its scaling. Monitors are numbered from 1, with the primary one first and the rest from left to right.
 3. Read the UI elements of a window.
 4. Click, type, scroll and press keys.
 5. Move the shared pointer to a computer.
@@ -86,7 +86,7 @@ idle_seconds = 3
 
 ## Testing
 
-- CI runs two copies of Seam against each other on one Windows runner. The runner has a signed-in desktop that programs can see and control, but both copies share its one pointer. Tests that need two pointers use virtual machines.
+- CI runs two copies of Seam against each other on one Windows runner. It also changes the runner's display to 150% scaling, to check positions. The runner has a signed-in desktop that programs can see and control, but both copies share its one pointer. Tests that need two pointers use virtual machines.
 - The secure desktop is tested in Hyper-V virtual machines on the desktop computer, never on the computer someone is using.
 - The laptop is only for final checks, after asking.
 

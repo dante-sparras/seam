@@ -12,9 +12,6 @@ $laptop = "drive-$PID-laptop"
 $copies = @($desktop, $laptop)
 $laptopPort = Get-FreePort
 $permissions = @('see', 'control', 'secure-desktop')
-$identity = [Security.Principal.WindowsPrincipal] [Security.Principal.WindowsIdentity]::GetCurrent()
-$isAdministrator = $identity.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
-
 function Test-Permission([string] $Permission) {
     $output = & $seam check $laptop $Permission --json --instance $desktop
     $code = $LASTEXITCODE
@@ -29,41 +26,6 @@ function Get-Allowed {
 
 function Start-Laptop {
     Start-Program $app @('--instance', $laptop, '--name', $laptop, '--listen', "127.0.0.1:$laptopPort")
-}
-
-function Initialize-Question {
-    Add-Type -Namespace Seam -Name Question -MemberDefinition @'
-[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindowW(string type, string title);
-[DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetDlgItemTextW(IntPtr dialog, int item, System.Text.StringBuilder text, int length);
-[DllImport("user32.dll")] public static extern bool PostMessageW(IntPtr window, uint message, IntPtr first, IntPtr second);
-'@
-}
-
-function Invoke-Allow([string[]] $Permissions, [bool] $SayYes) {
-    $start = [Diagnostics.ProcessStartInfo]::new($seam)
-    foreach ($argument in @('allow', $desktop) + $Permissions + @('--instance', $laptop)) { $start.ArgumentList.Add($argument) }
-    $start.RedirectStandardOutput = $true
-    $start.RedirectStandardError = $true
-    $process = [Diagnostics.Process]::Start($start)
-    $started.Add($process)
-
-    $deadline = [DateTime]::UtcNow.AddSeconds(15)
-    do {
-        if ($process.HasExited) { throw "seam allow ended without a question: $($process.StandardError.ReadToEnd())" }
-        if ([DateTime]::UtcNow -gt $deadline) { throw 'seam allow showed no question.' }
-        Start-Sleep -Milliseconds 100
-        $dialog = [Seam.Question]::FindWindowW('#32770', 'Seam')
-    } while ($dialog -eq [IntPtr]::Zero)
-    $text = [Text.StringBuilder]::new(2000)
-    $null = [Seam.Question]::GetDlgItemTextW($dialog, 0xFFFF, $text, $text.Capacity)
-    $yes, $no = 6, 7
-    $null = [Seam.Question]::PostMessageW($dialog, 0x0111, [IntPtr]($SayYes ? $yes : $no), [IntPtr]::Zero)
-    [pscustomobject]@{
-        Question = $text.ToString()
-        Exit = Wait-Exit $process
-        Output = $process.StandardOutput.ReadToEnd().Trim()
-        Problem = $process.StandardError.ReadToEnd().Trim()
-    }
 }
 
 try {
@@ -93,11 +55,11 @@ try {
         & $service install --instance $laptop
         Assert-Equal 0 $LASTEXITCODE 'exit code of installing the service'
 
-        $answer = Invoke-Allow @('see') $false
+        $answer = Invoke-Allow $desktop $laptop @('see') $false
         Assert-Equal 1 $answer.Exit 'exit code after saying no to the question'
         Assert-Equal '' (Get-Allowed) 'what the desktop may do after a no'
 
-        $answer = Invoke-Allow @('see') $true
+        $answer = Invoke-Allow $desktop $laptop @('see') $true
         $key = (@(& $seam status --instance $desktop) -match '^Key:')[0] -replace '^Key:\s+', ''
         Assert-Equal $true ($answer.Question.Contains("called $desktop,")) 'question naming the computer'
         Assert-Equal $true ($answer.Question.Contains("Its key starts with $key.")) 'question showing the key that the desktop shows'
@@ -105,7 +67,7 @@ try {
         Assert-Equal 0 $answer.Exit "exit code after a yes, with problem '$($answer.Problem)'"
         Assert-Equal $true ($answer.Output.EndsWith("$desktop may now see")) 'answer to allow'
         Assert-Equal 'see' (Get-Allowed) 'what the desktop may do after allowing see'
-        $answer = Invoke-Allow @('control', 'secure-desktop') $true
+        $answer = Invoke-Allow $desktop $laptop @('control', 'secure-desktop') $true
         Assert-Equal 'see,control,secure-desktop' (Get-Allowed) 'what the desktop may do after allowing everything'
 
         Stop-Process -InputObject $laptopApp
@@ -120,7 +82,7 @@ try {
         $null = & $seam deny $desktop see --instance $laptop
         Assert-Equal '' (Get-Allowed) 'what the desktop may do after denying everything'
 
-        $null = Invoke-Allow @('see') $true
+        $null = Invoke-Allow $desktop $laptop @('see') $true
         & $service uninstall --instance $laptop
         Assert-Equal '' (Get-Allowed) 'what the desktop may do after uninstalling the service'
         Write-Output 'skip  a normal user being refused, because this is an administrator'

@@ -21,17 +21,17 @@ use tokio::{
     time::{Instant, sleep, timeout},
 };
 
-use seam_core::{ComputerId, ComputerName, Permission, Permissions};
+use seam_core::{ComputerId, ComputerName, Obstacle, Permission, Permissions};
 
 use crate::{
     attempt::{Attempt, PairingError, PairingState, TIME_TO_PAIR},
     callers::Callers,
     discovery::{Discovery, Nearby, Sighting},
-    frame::{receive, send},
+    frame::{receive, receive_payload, send, send_payload},
     identity::Identity,
     links::{Link, Links, Run},
     pairing::{ChannelBinding, Meeting, propose, respond},
-    remote::{RemoteError, RemoteReply, RemoteRequest},
+    remote::{RemoteAnswer, RemoteReply, RemoteRequest, ThisComputer},
     secure::{Proven, Purpose, SecureEndpoint, prove},
     trust::{Trusted, TrustedComputers},
 };
@@ -44,17 +44,14 @@ const TIME_TO_CONNECT: Duration = Duration::from_secs(3);
 const TIME_TO_GREET: Duration = Duration::from_secs(5);
 const TIME_TO_FIND: Duration = Duration::from_secs(4);
 const TIME_TO_SAY_GOODBYE: Duration = Duration::from_secs(2);
-const TIME_TO_REPLY: Duration = Duration::from_secs(2);
 const PAUSE_BETWEEN_DIALS: Duration = Duration::from_secs(2);
 const SHORTEST_PAUSE: Duration = Duration::from_millis(200);
-
-pub type PermissionLookup = Box<dyn Fn(ComputerId) -> Permissions + Send + Sync>;
 
 pub struct Settings {
     pub folder: PathBuf,
     pub name: ComputerName,
     pub listen: SocketAddr,
-    pub permissions_of: PermissionLookup,
+    pub this_computer: Box<dyn ThisComputer>,
 }
 
 #[derive(Debug, Error)]
@@ -87,7 +84,13 @@ struct Greeting {
 
 #[derive(Serialize, Deserialize)]
 enum Outcome {
-    Refused { known_as: ComputerName },
+    Refused {
+        permission: Permission,
+        known_as: ComputerName,
+    },
+    Failed {
+        reason: String,
+    },
     Reply(RemoteReply),
 }
 
@@ -104,7 +107,7 @@ struct Shared {
     run: Run,
     secure: SecureEndpoint,
     discovers: bool,
-    permissions_of: PermissionLookup,
+    this_computer: Box<dyn ThisComputer>,
     state: Mutex<State>,
     dial_now: Notify,
     pairing_replaced: Notify,
@@ -140,7 +143,7 @@ impl Network {
             run,
             secure,
             discovers: discovery.is_some(),
-            permissions_of: settings.permissions_of,
+            this_computer: settings.this_computer,
             state: Mutex::new(State {
                 trusted,
                 links: Links::default(),
@@ -172,7 +175,7 @@ impl Network {
             id: computer.id,
             name: computer.name.clone(),
             connected: state.links.is_up(computer.id),
-            may: (self.shared.permissions_of)(computer.id),
+            may: self.shared.this_computer.permissions_of(computer.id),
         };
         state.trusted.all().iter().map(describe).collect()
     }
@@ -185,22 +188,39 @@ impl Network {
         &self,
         computer: ComputerId,
         request: &RemoteRequest,
-    ) -> Result<RemoteReply, RemoteError> {
+    ) -> Result<RemoteAnswer, Obstacle> {
         let connection = self
             .shared
             .state()
             .links
             .connection_to(computer)
-            .ok_or(RemoteError::NotConnected)?;
+            .ok_or(Obstacle::NotConnected)?;
         let exchange = async {
             let (mut send_half, mut recv) = connection.open_bi().await?;
             send(&mut send_half, request).await?;
-            receive(&mut recv).await
+            let outcome = receive(&mut recv).await?;
+            let payload = match outcome {
+                Outcome::Reply(_) => receive_payload(&mut recv).await?,
+                _ => Vec::new(),
+            };
+            io::Result::Ok((outcome, payload))
         };
-        match timeout(TIME_TO_REPLY, exchange).await {
-            Ok(Ok(Outcome::Reply(reply))) => Ok(reply),
-            Ok(Ok(Outcome::Refused { known_as })) => Err(RemoteError::Refused { known_as }),
-            _ => Err(RemoteError::NoAnswer),
+        match timeout(request.time_to_answer(), exchange).await {
+            Ok(Ok((Outcome::Reply(reply), payload))) => Ok(RemoteAnswer { reply, payload }),
+            Ok(Ok((
+                Outcome::Refused {
+                    permission,
+                    known_as,
+                },
+                _,
+            ))) => Err(Obstacle::Refused {
+                permission,
+                known_as,
+            }),
+            Ok(Ok((Outcome::Failed { reason }, _))) => Err(Obstacle::Failed {
+                reason: reason.replace(char::is_control, " "),
+            }),
+            _ => Err(Obstacle::NoAnswer),
         }
     }
 
@@ -562,7 +582,7 @@ impl Shared {
     fn link(self: &Arc<Self>, proven: Proven, dialled_by: ComputerId, run_of_the_other: Run) {
         let address = address_of(&proven);
         let mut state = self.state();
-        let requests = Arc::clone(self).answer_requests(proven.id, proven.connection.clone());
+        tokio::spawn(Arc::clone(self).answer_requests(proven.id, proven.connection.clone()));
         let link = Link {
             connection: proven.connection,
             dialled_by,
@@ -570,38 +590,63 @@ impl Shared {
         };
         if state.links.add_unless_duplicate(proven.id, link) {
             let _ = state.trusted.reached_at(proven.id, address);
-            tokio::spawn(requests);
         }
     }
 
     async fn answer_requests(self: Arc<Self>, from: ComputerId, connection: Connection) {
-        while let Ok((mut send_half, mut recv)) = connection.accept_bi().await {
-            let shared = Arc::clone(&self);
-            tokio::spawn(async move {
-                let answer = async {
-                    let request = receive(&mut recv).await?;
-                    match shared.outcome_of(from, &request) {
-                        Some(outcome) => send(&mut send_half, &outcome).await,
-                        None => Ok(()),
-                    }
-                };
-                timeout(TIME_TO_REPLY, answer).await
-            });
+        while let Ok((send_half, recv)) = connection.accept_bi().await {
+            tokio::spawn(Arc::clone(&self).answer_request(from, send_half, recv));
         }
     }
 
-    fn outcome_of(&self, from: ComputerId, request: &RemoteRequest) -> Option<Outcome> {
-        let known_as = self.state().trusted.name_of(from)?.clone();
-        if !self.may(from, request.needs()) {
-            return Some(Outcome::Refused { known_as });
+    async fn answer_request(
+        self: Arc<Self>,
+        from: ComputerId,
+        mut send_half: SendStream,
+        mut recv: RecvStream,
+    ) -> io::Result<()> {
+        let request: RemoteRequest = timeout(TIME_TO_GREET, receive(&mut recv)).await??;
+        let time_to_answer = request.time_to_answer();
+        let answer = async {
+            let (outcome, payload) = self.outcome_of(from, request).await;
+            send(&mut send_half, &outcome).await?;
+            if matches!(outcome, Outcome::Reply(_)) {
+                send_payload(&mut send_half, &payload).await?;
+            }
+            Ok(())
+        };
+        timeout(time_to_answer, answer).await?
+    }
+
+    async fn outcome_of(&self, from: ComputerId, request: RemoteRequest) -> (Outcome, Vec<u8>) {
+        let permission = request.needs();
+        let known_as = self.state().trusted.name_of(from).cloned();
+        let without_payload = |outcome| (outcome, Vec::new());
+        let Some(known_as) = known_as else {
+            return without_payload(Outcome::Failed {
+                reason: "the computers are not paired any more".to_owned(),
+            });
+        };
+        if !self.may(from, permission) {
+            return without_payload(Outcome::Refused {
+                permission,
+                known_as,
+            });
         }
-        Some(Outcome::Reply(match request {
-            RemoteRequest::Check { .. } => RemoteReply::Allowed,
-        }))
+        let answer = match request {
+            RemoteRequest::Check { .. } => Ok(RemoteReply::Allowed.into()),
+            RemoteRequest::Screenshot { .. } => self.this_computer.answer(request).await,
+        };
+        match answer {
+            Ok(RemoteAnswer { reply, payload }) => (Outcome::Reply(reply), payload),
+            Err(reason) => without_payload(Outcome::Failed { reason }),
+        }
     }
 
     fn may(&self, from: ComputerId, permission: Permission) -> bool {
-        (self.permissions_of)(from).contains(&permission)
+        self.this_computer
+            .permissions_of(from)
+            .contains(&permission)
     }
 
     async fn notice_nearby(self: Arc<Self>, mut discovery: Discovery) {

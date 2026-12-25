@@ -3,6 +3,7 @@ mod computers;
 mod elevation;
 mod pair;
 mod permissions;
+mod screenshot;
 mod status;
 
 use std::process::ExitCode;
@@ -55,6 +56,13 @@ enum Command {
         json: bool,
     },
     #[command(
+        about = "Take a picture of a paired computer's screen",
+        long_about = "Take a picture of one monitor of a paired computer. The picture has one pixel \
+                      for each pixel of the monitor, so a position in it is a position on that \
+                      monitor."
+    )]
+    Screenshot(screenshot::Wanted),
+    #[command(
         about = "Pair with another computer",
         long_about = "Pair with another computer. Run it without a name on one computer, and with \
                       the first computer's name on the other. Then compare the code that both show."
@@ -80,6 +88,7 @@ async fn main() -> anyhow::Result<ExitCode> {
             permissions::change(&instance, Change::Allow, &subject).await?;
         }
         Command::Deny(subject) => permissions::change(&instance, Change::Deny, &subject).await?,
+        Command::Screenshot(wanted) => screenshot::save(&instance, &wanted).await?,
         Command::Check {
             computer,
             permission,

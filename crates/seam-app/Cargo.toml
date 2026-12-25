@@ -15,4 +15,5 @@ clap.workspace = true
 seam-core.workspace = true
 seam-ipc.workspace = true
 seam-net.workspace = true
+seam-screen.workspace = true
 tokio.workspace = true

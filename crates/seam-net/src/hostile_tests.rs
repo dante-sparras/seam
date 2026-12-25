@@ -1,11 +1,11 @@
 use std::{net::SocketAddr, time::Duration};
 
-use seam_core::Permissions;
+use seam_core::{ComputerId, Permissions};
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
 
 use crate::{
-    Network, PairingState, Settings,
+    Answering, Network, PairingState, RemoteRequest, Settings, ThisComputer,
     discovery::Nearby,
     frame::send,
     identity::Identity,
@@ -13,6 +13,18 @@ use crate::{
 };
 
 const QUICKLY: Duration = Duration::from_secs(4);
+
+struct AllowsNothing;
+
+impl ThisComputer for AllowsNothing {
+    fn permissions_of(&self, _: ComputerId) -> Permissions {
+        Permissions::new()
+    }
+
+    fn answer(&self, _: RemoteRequest) -> Answering {
+        Box::pin(async { Err("nothing is allowed here".to_owned()) })
+    }
+}
 
 struct Hostile {
     _folder: TempDir,
@@ -48,7 +60,7 @@ fn computer(folder: &TempDir, name: &str) -> Network {
         folder: folder.path().to_owned(),
         name: name.parse().unwrap(),
         listen: loopback(),
-        permissions_of: Box::new(|_| Permissions::new()),
+        this_computer: Box::new(AllowsNothing),
     })
     .unwrap()
 }

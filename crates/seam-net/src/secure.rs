@@ -32,7 +32,7 @@ use crate::identity::{Identity, id_of};
 const SILENCE_THAT_MEANS_GONE: Duration = Duration::from_secs(9);
 const SIGN_OF_LIFE: Duration = Duration::from_secs(3);
 const STREAMS_PER_CONNECTION: u32 = 4;
-const STREAM_WINDOW: u32 = 32 * 1024;
+const STREAM_WINDOW: u32 = 4 * 1024 * 1024;
 const CONNECTION_WINDOW: u32 = 64 * 1024;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

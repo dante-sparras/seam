@@ -11,7 +11,7 @@ use windows::Win32::Foundation::{ERROR_ACCESS_DENIED, ERROR_PIPE_BUSY};
 
 use crate::{
     endpoint::Endpoint,
-    message::{Program, receive, send},
+    message::{Answered, Program, receive, send_answered},
     win32::{create_pipe, current_account},
 };
 
@@ -62,7 +62,7 @@ impl<P: Program + 'static> Listener<P> {
     pub async fn serve<H, F>(self, handler: H) -> io::Result<()>
     where
         H: Fn(P::Request) -> F + Send + Sync + 'static,
-        F: Future<Output = P::Reply> + Send + 'static,
+        F: Future<Output = Answered<P::Reply>> + Send + 'static,
     {
         let handler = Arc::new(handler);
         let mut workers = JoinSet::new();
@@ -83,11 +83,11 @@ async fn answer_one_caller_after_another<P, H, F>(mut pipe: NamedPipeServer, han
 where
     P: Program,
     H: Fn(P::Request) -> F,
-    F: Future<Output = P::Reply>,
+    F: Future<Output = Answered<P::Reply>>,
 {
     loop {
         if pipe.connect().await.is_ok() {
-            let _ = timeout(TIME_TO_TALK, answer::<P, H, F>(&mut pipe, handler.as_ref())).await;
+            let _ = answer::<P, H, F>(&mut pipe, handler.as_ref()).await;
         } else {
             sleep(PAUSE_AFTER_FAILURE).await;
         }
@@ -99,11 +99,15 @@ async fn answer<P, H, F>(pipe: &mut NamedPipeServer, handler: &H) -> io::Result<
 where
     P: Program,
     H: Fn(P::Request) -> F,
-    F: Future<Output = P::Reply>,
+    F: Future<Output = Answered<P::Reply>>,
 {
     let mut pipe = BufReader::new(pipe);
-    let request = receive(&mut pipe).await?;
-    send(&mut pipe, &handler(request).await).await?;
-    let _ = pipe.read(&mut [0]).await;
-    Ok(())
+    let request = timeout(TIME_TO_TALK, receive(&mut pipe)).await??;
+    let answered = handler(request).await;
+    timeout(TIME_TO_TALK, async {
+        send_answered(&mut pipe, &answered).await?;
+        let _ = pipe.read(&mut [0]).await;
+        Ok(())
+    })
+    .await?
 }

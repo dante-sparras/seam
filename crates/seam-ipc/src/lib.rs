@@ -7,7 +7,7 @@ mod win32;
 pub use client::{Answer, AskError, ask};
 pub use endpoint::Endpoint;
 pub use message::{
-    App, AppReply, AppRequest, Check, Computer, Pairing, Program, Service, ServiceReply,
+    Answered, App, AppReply, AppRequest, Computer, Pairing, Program, Service, ServiceReply,
     ServiceRequest, Status,
 };
 pub use server::{BindError, Listener};

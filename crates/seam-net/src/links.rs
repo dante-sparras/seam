@@ -1,11 +1,19 @@
-use std::collections::HashMap;
+use std::{collections::HashMap, time::Duration};
 
 use quinn::{Connection, VarInt};
 use serde::{Deserialize, Serialize};
+use tokio::time::sleep;
 
 use seam_core::ComputerId;
 
+const WINDOW_FOR_A_PAIRED_COMPUTER: VarInt = VarInt::from_u32(16 * 1024 * 1024);
+const LONGEST_REQUEST: Duration = Duration::from_secs(30);
 const REPLACED: VarInt = VarInt::from_u32(2);
+
+async fn close_once_unused(connection: Connection) {
+    sleep(LONGEST_REQUEST).await;
+    connection.close(REPLACED, b"another link is used");
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run(pub u64);
@@ -33,6 +41,8 @@ impl Links {
     }
 
     pub fn add_unless_duplicate(&mut self, id: ComputerId, link: Link) -> bool {
+        link.connection
+            .set_receive_window(WINDOW_FOR_A_PAIRED_COMPUTER);
         let is_duplicate = self.is_up(id)
             && self.0.get(&id).is_some_and(|existing| {
                 existing.run_of_the_other == link.run_of_the_other
@@ -44,7 +54,7 @@ impl Links {
             self.0.insert(id, link)
         };
         if let Some(unwanted) = unwanted {
-            unwanted.connection.close(REPLACED, b"another link is used");
+            tokio::spawn(close_once_unused(unwanted.connection));
         }
         !is_duplicate
     }
