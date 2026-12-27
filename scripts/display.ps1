@@ -86,6 +86,65 @@ namespace Seam
             return DisplayConfigSetDeviceInfo(ref scale);
         }
 
+        [DllImport("user32")] static extern bool GetCursorPos(out Point point);
+        [DllImport("user32")] static extern bool SetCursorPos(int x, int y);
+        [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+        [DllImport("user32")] static extern bool SetForegroundWindow(IntPtr window);
+        [DllImport("user32")] static extern void keybd_event(byte key, byte scan, uint flags, IntPtr extra);
+
+        public static void Focus(IntPtr window)
+        {
+            const byte Alt = 0x12;
+            keybd_event(Alt, 0, 0, IntPtr.Zero);
+            SetForegroundWindow(window);
+            keybd_event(Alt, 0, 2, IntPtr.Zero);
+        }
+
+        public static void MovePointer(int x, int y)
+        {
+            SetCursorPos(x, y);
+        }
+
+        [StructLayout(LayoutKind.Sequential)] struct Edges { public int Left, Top, Right, Bottom; }
+        [DllImport("user32")] static extern bool GetWindowRect(IntPtr window, out Edges edges);
+
+        public static string CenterOf(IntPtr window)
+        {
+            Edges edges;
+            GetWindowRect(window, out edges);
+            return (edges.Left + edges.Right) / 2 + "," + (edges.Top + edges.Bottom) / 2;
+        }
+
+        static System.Threading.Thread watcher;
+        static volatile bool isWatching;
+        static System.Collections.Generic.HashSet<string> seen;
+
+        public static void StartWatching()
+        {
+            seen = new System.Collections.Generic.HashSet<string>();
+            isWatching = true;
+            watcher = new System.Threading.Thread(() =>
+            {
+                UsePhysicalPixels();
+                while (isWatching) { seen.Add(PointerAndFocus()); System.Threading.Thread.Sleep(2); }
+            });
+            watcher.Start();
+        }
+
+        public static string[] StopWatching()
+        {
+            isWatching = false;
+            watcher.Join();
+            return System.Linq.Enumerable.ToArray(seen);
+        }
+
+        public static string PointerAndFocus()
+        {
+            Point point;
+            GetCursorPos(out point);
+            return point.X + "," + point.Y + " in window " + GetForegroundWindow();
+        }
+
         public static bool Hits(IntPtr window, int x, int y)
         {
             return WindowFromPoint(new Point { X = x, Y = y }) == window;

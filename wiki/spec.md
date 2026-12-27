@@ -2,7 +2,7 @@
 
 Seam replaces Synergy for daily use on Windows 11, and lets agents see and control the same computers. The [glossary](GLOSSARY.md) defines the terms.
 
-So far `seam status`, pairing, the connection between paired computers, permissions and screenshots are built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
+So far `seam status`, pairing, the connection between paired computers, permissions, screenshots and background control are built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
 
 ## Scope
 
@@ -44,7 +44,7 @@ The CLI is the main interface, with JSON output on every command. An MCP server 
 ### Working at the same time as the person
 
 - Background actions are the default. The person and several agents can work at once, on different computers or on the same one.
-- Each agent has its own named agent cursor.
+- Each agent has its own named agent cursor. An agent has to give a name.
 - Some actions need real input, such as key combinations, covered windows and some browser clicks. Real input waits until the person has been idle on that computer for 3 seconds, or fails with a `user is active` error. The idle time is configurable. Failed input is never queued, because it could land on a changed screen.
 - Moving the shared pointer follows the same idle rule.
 

@@ -21,13 +21,16 @@ use tokio::{
     time::{Instant, sleep, timeout},
 };
 
-use seam_core::{ComputerId, ComputerName, Obstacle, Permission, Permissions};
+use seam_core::{Agent, ComputerId, ComputerName, Obstacle, Permission, Permissions};
 
 use crate::{
     attempt::{Attempt, PairingError, PairingState, TIME_TO_PAIR},
     callers::Callers,
     discovery::{Discovery, Nearby, Sighting},
-    frame::{fits, receive, receive_payload, send, send_payload},
+    frame::{
+        LONGEST_FROM_A_PAIRED_COMPUTER, fits, is_short_enough, receive, receive_payload,
+        receive_up_to, send, send_payload,
+    },
     identity::Identity,
     links::{Link, Links, Run},
     pairing::{ChannelBinding, Meeting, propose, respond},
@@ -204,7 +207,8 @@ impl Network {
         let exchange = async {
             let (mut send_half, mut recv) = connection.open_bi().await?;
             send(&mut send_half, request).await?;
-            io::Result::Ok((receive(&mut recv).await?, recv))
+            let outcome = receive_up_to(LONGEST_FROM_A_PAIRED_COMPUTER, &mut recv).await?;
+            io::Result::Ok((outcome, recv))
         };
         let time_to_answer = request.time_to_answer() + TIME_ON_THE_WAY;
         let Ok(Ok((outcome, mut recv))) = timeout(time_to_answer, exchange).await else {
@@ -613,7 +617,8 @@ impl Shared {
         mut send_half: SendStream,
         mut recv: RecvStream,
     ) -> io::Result<()> {
-        let request = timeout(TIME_TO_STATE_A_REQUEST, receive(&mut recv)).await??;
+        let stated = receive_up_to(LONGEST_FROM_A_PAIRED_COMPUTER, &mut recv);
+        let request = timeout(TIME_TO_STATE_A_REQUEST, stated).await??;
         let place = Arc::clone(
             self.state()
                 .places
@@ -647,17 +652,28 @@ impl Shared {
             return (refusal, Vec::new());
         }
         let time_to_answer = request.time_to_answer();
+        let agent_named = |name| Agent {
+            name,
+            computer: from,
+            computer_name: known_as,
+        };
         let answering = match request {
             RemoteRequest::Check { .. } => {
                 return (Outcome::Reply(RemoteReply::Allowed), Vec::new());
             }
             RemoteRequest::Screenshot { monitor } => self.this_computer.take_screenshot(monitor),
+            RemoteRequest::Look { agent, look } => {
+                self.this_computer.look(agent_named(agent), look)
+            }
+            RemoteRequest::Act { agent, act } => self.this_computer.act(agent_named(agent), act),
         };
         match timeout(time_to_answer, answering).await {
-            Ok(Ok(RemoteAnswer { reply, payload })) if fits(&payload) => {
+            Ok(Ok(RemoteAnswer { reply, payload }))
+                if fits(&payload) && is_short_enough(&reply) =>
+            {
                 (Outcome::Reply(reply), payload)
             }
-            Ok(Ok(_)) => failed("the picture is too large to send"),
+            Ok(Ok(_)) => failed("the answer is too large to send"),
             Ok(Err(reason)) => failed(&reason),
             Err(_) => failed("it took too long"),
         }

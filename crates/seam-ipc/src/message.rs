@@ -1,12 +1,13 @@
 use std::{io, time::Duration};
 
 use seam_core::{
-    ComputerId, ComputerName, LONGEST_REQUEST, Obstacle, Permission, Permissions, Screenshot,
+    Act, AgentName, ComputerId, ComputerName, Effect, LONGEST_REQUEST, Look, Obstacle, Permission,
+    Permissions, Screenshot, Seen,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
-const LONGEST_MESSAGE: u64 = 64 * 1024;
+const LONGEST_MESSAGE: u64 = 2 * 1024 * 1024;
 
 pub trait Program {
     type Request: Serialize + DeserializeOwned + Send + Sync;
@@ -26,7 +27,9 @@ impl Program for App {
 
     fn time_to_answer(request: &AppRequest) -> Duration {
         match request {
-            AppRequest::Screenshot { .. } => LONGEST_REQUEST,
+            AppRequest::Screenshot { .. } | AppRequest::Look { .. } | AppRequest::Act { .. } => {
+                LONGEST_REQUEST
+            }
             _ => Duration::from_secs(3),
         }
     }
@@ -63,6 +66,16 @@ pub enum AppRequest {
         computer: ComputerId,
         monitor: Option<u32>,
     },
+    Look {
+        computer: ComputerId,
+        agent: AgentName,
+        look: Look,
+    },
+    Act {
+        computer: ComputerId,
+        agent: AgentName,
+        act: Act,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -74,6 +87,8 @@ pub enum AppReply {
     Pairing(Pairing),
     Check(Result<(), Obstacle>),
     Screenshot(Result<Screenshot, Obstacle>),
+    Look(Result<Seen, Obstacle>),
+    Act(Result<Effect, Obstacle>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

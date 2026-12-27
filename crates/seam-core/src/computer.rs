@@ -5,8 +5,11 @@ use thiserror::Error;
 
 const LONGEST_NAME: usize = 63;
 const ID_BYTES: usize = 32;
+const INVISIBLE_LETTERS: [char; 6] = [
+    '\u{115f}', '\u{1160}', '\u{17b4}', '\u{17b5}', '\u{3164}', '\u{ffa0}',
+];
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
 pub struct ComputerName(String);
 
@@ -30,7 +33,9 @@ impl FromStr for ComputerName {
     type Err = InvalidName;
 
     fn from_str(name: &str) -> Result<Self, Self::Err> {
-        let allowed = |c: char| c.is_alphanumeric() || " .-_".contains(c);
+        let allowed = |c: char| {
+            (c.is_alphanumeric() && !INVISIBLE_LETTERS.contains(&c)) || " .-_".contains(c)
+        };
         let starts_well = name.starts_with(char::is_alphanumeric);
         if !starts_well || name.len() > LONGEST_NAME || !name.chars().all(allowed) {
             return Err(InvalidName);
@@ -120,7 +125,17 @@ mod tests {
 
     #[test]
     fn a_name_is_safe_to_show_and_to_type_in_a_command() {
-        for name in ["", " ", "-json", "a\"b", "a$b", "a;b", "a\nb", "a\u{202e}b"] {
+        for name in [
+            "",
+            " ",
+            "-json",
+            "a\"b",
+            "a$b",
+            "a;b",
+            "a\nb",
+            "a\u{202e}b",
+            "\u{3164}",
+        ] {
             assert_eq!(name.parse::<ComputerName>(), Err(InvalidName), "{name:?}");
         }
         assert!("Dante's".parse::<ComputerName>().is_err());

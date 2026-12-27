@@ -10,6 +10,7 @@ repository = "https://github.com/dante-sparras/seam"
 publish = false
 
 [workspace.dependencies]
+seam-control = { path = "crates/seam-control" }
 seam-core = { path = "crates/seam-core" }
 seam-ipc = { path = "crates/seam-ipc" }
 seam-net = { path = "crates/seam-net" }
