@@ -16,7 +16,26 @@ pub enum Obstacle {
         known_as: ComputerName,
     },
     NoAnswer,
+    PersonActive,
+    PersonTookOver,
     Failed {
         reason: String,
     },
+}
+
+impl Obstacle {
+    pub fn failed(reason: impl ToString) -> Self {
+        Self::Failed {
+            reason: reason.to_string(),
+        }
+    }
+
+    pub fn made_safe_to_show(self) -> Self {
+        match self {
+            Self::Failed { reason } => Self::Failed {
+                reason: reason.replace(char::is_control, " "),
+            },
+            other => other,
+        }
+    }
 }

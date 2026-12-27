@@ -2,7 +2,7 @@
 
 Seam replaces Synergy for daily use on Windows 11, and lets agents see and control the same computers. The [glossary](GLOSSARY.md) defines the terms.
 
-So far `seam status`, pairing, the connection between paired computers, permissions, screenshots, background control and the list of computers are built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
+So far `seam status`, pairing, the connection between paired computers, permissions, screenshots, background control, real input and the list of computers are built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
 
 ## Scope
 
@@ -45,7 +45,7 @@ The CLI is the main interface, with JSON output on every command. An MCP server 
 
 - Background actions are the default. The person and several agents can work at once, on different computers or on the same one.
 - Each agent has its own named agent cursor. An agent has to give a name.
-- Some actions need real input, such as key combinations, covered windows and some browser clicks. Real input waits until the person has been idle on that computer for 3 seconds, or fails with a `user is active` error. The idle time is configurable. Failed input is never queued, because it could land on a changed screen.
+- Some actions need real input, such as key combinations, covered windows and some browser clicks. Real input waits until the person has been idle on that computer for 3 seconds, or fails with a `user is active` error. The idle time is configurable. Real input also stops as soon as the person touches anything, or the permission is taken away. Failed input is never queued, because it could land on a changed screen.
 - Moving the shared pointer follows the same idle rule.
 
 ### Permissions
@@ -67,7 +67,7 @@ A computer waits to be paired only while the person asks it to, for at most two 
 
 ## Config
 
-One TOML file, reloaded when it is saved. Seam keeps comments and formatting when it changes a value itself.
+One TOML file, `config.toml` in `%LOCALAPPDATA%\Seam\<instance>`, reloaded when it is saved. A mistake in it is reported, not guessed around. Seam keeps comments and formatting when it changes a value itself.
 
 ```toml
 [layout.desktop]

@@ -34,7 +34,10 @@ use crate::{
     identity::Identity,
     links::{Link, Links, Run},
     pairing::{ChannelBinding, Meeting, propose, respond},
-    remote::{RemoteAnswer, RemoteReply, RemoteRequest, TIME_ON_THE_WAY, ThisComputer},
+    remote::{
+        LONGEST_WAIT_FOR_THE_PERSON, RemoteAnswer, RemoteReply, RemoteRequest, TIME_ON_THE_WAY,
+        ThisComputer,
+    },
     secure::{Proven, Purpose, SecureEndpoint, prove},
     trust::{Trusted, TrustedComputers},
 };
@@ -90,13 +93,7 @@ struct Greeting {
 
 #[derive(Serialize, Deserialize)]
 enum Outcome {
-    Refused {
-        permission: Permission,
-        known_as: ComputerName,
-    },
-    Failed {
-        reason: String,
-    },
+    Obstacle(Obstacle),
     Reply(RemoteReply),
 }
 
@@ -222,16 +219,7 @@ impl Network {
                     }),
                 }
             }
-            Outcome::Refused {
-                permission,
-                known_as,
-            } => Err(Obstacle::Refused {
-                permission,
-                known_as,
-            }),
-            Outcome::Failed { reason } => Err(Obstacle::Failed {
-                reason: reason.replace(char::is_control, " "),
-            }),
+            Outcome::Obstacle(obstacle) => Err(obstacle.made_safe_to_show()),
         }
     }
 
@@ -624,10 +612,19 @@ impl Shared {
                 .entry(from)
                 .or_insert_with(|| Arc::new(Semaphore::new(REQUESTS_AT_ONCE_FROM_ONE_COMPUTER))),
         );
-        let (outcome, payload) = match place.try_acquire() {
-            Ok(_place) => self.outcome_of(from, request).await,
-            Err(_) if request.is_short() => self.outcome_of(from, request).await,
-            Err(_) => failed("too many requests at once"),
+        let ends_with_its_asker = request.ends_with_its_asker();
+        let outcome = async {
+            match place.try_acquire() {
+                Ok(_place) => self.outcome_of(from, request).await,
+                Err(_) if request.is_short() => self.outcome_of(from, request).await,
+                Err(_) => failed("too many requests at once"),
+            }
+        };
+        let (outcome, payload) = tokio::select! {
+            outcome = outcome => outcome,
+            _ = send_half.stopped(), if ends_with_its_asker => {
+                return Err(io::ErrorKind::BrokenPipe.into());
+            }
         };
         let answer = async {
             send(&mut send_half, &outcome).await?;
@@ -645,11 +642,10 @@ impl Shared {
             return failed("the computers are not paired any more");
         };
         if !self.may(from, permission) {
-            let refusal = Outcome::Refused {
+            return without_payload(Obstacle::Refused {
                 permission,
                 known_as,
-            };
-            return (refusal, Vec::new());
+            });
         }
         let time_to_answer = request.time_to_answer();
         let agent_named = |name| Agent {
@@ -670,6 +666,16 @@ impl Shared {
                 self.this_computer.look(agent_named(agent), look)
             }
             RemoteRequest::Act { agent, act } => self.this_computer.act(agent_named(agent), act),
+            RemoteRequest::UseRealInput {
+                agent,
+                act,
+                wait_seconds,
+            } => {
+                let wait =
+                    Duration::from_secs(wait_seconds.into()).min(LONGEST_WAIT_FOR_THE_PERSON);
+                self.this_computer
+                    .use_real_input(agent_named(agent), act, wait)
+            }
         };
         match timeout(time_to_answer, answering).await {
             Ok(Ok(RemoteAnswer { reply, payload }))
@@ -678,7 +684,7 @@ impl Shared {
                 (Outcome::Reply(reply), payload)
             }
             Ok(Ok(_)) => failed("the answer is too large to send"),
-            Ok(Err(reason)) => failed(&reason),
+            Ok(Err(obstacle)) => without_payload(obstacle),
             Err(_) => failed("it took too long"),
         }
     }
@@ -710,8 +716,11 @@ impl Shared {
 }
 
 fn failed(reason: &str) -> (Outcome, Vec<u8>) {
-    let reason = reason.to_owned();
-    (Outcome::Failed { reason }, Vec::new())
+    without_payload(Obstacle::failed(reason))
+}
+
+fn without_payload(obstacle: Obstacle) -> (Outcome, Vec<u8>) {
+    (Outcome::Obstacle(obstacle), Vec::new())
 }
 
 fn random_run() -> io::Result<Run> {

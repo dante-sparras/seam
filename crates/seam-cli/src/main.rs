@@ -5,6 +5,7 @@ mod elevation;
 mod obstacle;
 mod pair;
 mod permissions;
+mod real;
 mod screenshot;
 mod status;
 
@@ -81,6 +82,14 @@ enum Command {
     #[command(about = "Scroll a window in the background")]
     Scroll(control::Scroll),
     #[command(
+        subcommand,
+        about = "Use the real mouse and keyboard, while the person is idle",
+        long_about = "Use the real mouse and keyboard of a paired computer, for what cannot be done \
+                      in the background. It fails with \"user is active\" unless the person there is \
+                      idle, and stops as soon as they touch anything."
+    )]
+    Real(real::Real),
+    #[command(
         about = "Pair with another computer",
         long_about = "Pair with another computer. Run it without a name on one computer, and with \
                       the first computer's name on the other. Then compare the code that both show."
@@ -113,6 +122,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         Command::Type(wanted) => control::type_text(&instance, wanted).await?,
         Command::Press(press) => control::press(&instance, press).await?,
         Command::Scroll(scroll) => control::scroll(&instance, scroll).await?,
+        Command::Real(real) => real::perform(&instance, real).await?,
         Command::Check {
             computer,
             permission,

@@ -16,4 +16,6 @@ mod trust;
 pub use attempt::PairingState;
 pub use network::{DEFAULT_PORT, Network, PairedComputer, Settings, StartError};
 pub use pairing::PairingCode;
-pub use remote::{Answering, RemoteAnswer, RemoteReply, RemoteRequest, ThisComputer};
+pub use remote::{
+    Answering, LONGEST_WAIT_FOR_THE_PERSON, RemoteAnswer, RemoteReply, RemoteRequest, ThisComputer,
+};

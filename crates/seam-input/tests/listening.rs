@@ -2,6 +2,7 @@
 
 use std::{thread::sleep, time::Duration};
 
+use seam_core::USUAL_IDLE_TIME;
 use seam_input::{MARK_OF_AN_AGENT, PersonWatch};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYEVENTF_KEYUP, MOUSEEVENTF_MOVE,
@@ -49,12 +50,21 @@ fn only_input_without_the_mark_of_an_agent_is_the_person() {
     let watch = PersonWatch::start().unwrap();
     for input in [stay_in_place, release_a_key_nobody_has] {
         sleep(LONG_ENOUGH_TO_BE_IDLE);
-        assert!(!watch.presence().is_active(), "active before any input");
+        assert!(
+            !watch.presence(USUAL_IDLE_TIME).is_active(),
+            "active before any input"
+        );
 
         send(input(MARK_OF_AN_AGENT as usize));
-        assert!(!watch.presence().is_active(), "active after an agent");
+        assert!(
+            !watch.presence(USUAL_IDLE_TIME).is_active(),
+            "active after an agent"
+        );
 
         send(input(0));
-        assert!(watch.presence().is_active(), "idle after the person");
+        assert!(
+            watch.presence(USUAL_IDLE_TIME).is_active(),
+            "idle after the person"
+        );
     }
 }

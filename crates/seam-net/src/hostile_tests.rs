@@ -7,7 +7,10 @@ use std::{
     time::Duration,
 };
 
-use seam_core::{Act, Agent, ComputerId, Look, Permission, Permissions, Presence};
+use seam_core::{
+    Act, Agent, ComputerId, Look, Obstacle, Permission, Permissions, Presence, RealAct,
+    USUAL_IDLE_TIME,
+};
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
 
@@ -34,15 +37,19 @@ impl ThisComputer for Slow {
     }
 
     fn presence(&self) -> Presence {
-        Presence::idle_for(Duration::from_secs(0))
+        Presence::new(Duration::ZERO, USUAL_IDLE_TIME)
     }
 
     fn look(&self, _: Agent, _: Look) -> Answering {
-        Box::pin(async { Err("not here".to_owned()) })
+        Box::pin(async { Err(Obstacle::failed("not here")) })
     }
 
     fn act(&self, _: Agent, _: Act) -> Answering {
-        Box::pin(async { Err("not here".to_owned()) })
+        Box::pin(async { Err(Obstacle::failed("not here")) })
+    }
+
+    fn use_real_input(&self, _: Agent, _: RealAct, _: Duration) -> Answering {
+        Box::pin(async { Err(Obstacle::failed("not here")) })
     }
 
     fn take_screenshot(&self, _: Option<u32>) -> Answering {
@@ -51,7 +58,7 @@ impl ThisComputer for Slow {
             most.fetch_max(working.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
             sleep(Duration::from_secs(1)).await;
             working.fetch_sub(1, Ordering::SeqCst);
-            Err("done".to_owned())
+            Err(Obstacle::failed("done"))
         })
     }
 }

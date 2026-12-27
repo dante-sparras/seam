@@ -66,6 +66,10 @@ impl Ledger {
         self.last_act_ended = Some(now);
     }
 
+    pub fn last_of_the_person(&self) -> Tick {
+        self.last_of_the_person
+    }
+
     pub fn idle(&self, now: Tick) -> Duration {
         Duration::from_millis(now.saturating_sub(self.last_of_the_person))
     }

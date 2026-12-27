@@ -4,6 +4,12 @@ pub fn explain(computer: &ComputerName, obstacle: &Obstacle) -> String {
     match obstacle {
         Obstacle::NotConnected => format!("{computer} is not connected"),
         Obstacle::NoAnswer => format!("{computer} did not answer"),
+        Obstacle::PersonActive => format!(
+            "user is active on {computer}. Try again later, or use --wait to wait for them to be idle"
+        ),
+        Obstacle::PersonTookOver => format!(
+            "the person on {computer} took over, so only part of it may have happened. Look before you go on"
+        ),
         Obstacle::Failed { reason } => format!("{computer} could not do it: {reason}"),
         Obstacle::Refused {
             permission,

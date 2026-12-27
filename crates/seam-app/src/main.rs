@@ -1,3 +1,4 @@
+mod config;
 mod this_computer;
 
 use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
@@ -5,8 +6,10 @@ use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use anyhow::Context;
 use clap::Parser;
 use seam_control::{BackgroundControl, CuaSettings};
-use seam_core::{ComputerId, ComputerName, Instance, Obstacle, PermissionStore, Presence};
-use seam_input::PersonWatch;
+use seam_core::{
+    ComputerId, ComputerName, Instance, Obstacle, PermissionStore, Presence, USUAL_IDLE_TIME,
+};
+use seam_input::{PersonWatch, RealInput, WindowsHands};
 use seam_ipc::{
     Answered, AppReply, AppRequest, Computer, Endpoint, Listener, Pairing, Status, Whereabouts,
     current_account,
@@ -16,6 +19,7 @@ use seam_net::{
     Settings,
 };
 
+use config::ConfigFile;
 use this_computer::SignedInComputer;
 use tokio::task::JoinSet;
 
@@ -56,25 +60,29 @@ async fn main() -> anyhow::Result<()> {
     let listener =
         Listener::bind(&endpoint).with_context(|| format!("cannot start instance {instance}"))?;
     let person = PersonWatch::start()?;
+    let config = ConfigFile::in_folder(&data_folder(&instance)?);
     let network = Arc::new(Network::start(Settings {
         folder: data_folder(&instance)?,
         name,
         listen,
         this_computer: Box::new(SignedInComputer {
-            permissions: PermissionStore::of(&instance),
+            permissions: Arc::new(PermissionStore::of(&instance)),
             background: Arc::new(BackgroundControl::new(CuaSettings {
                 folder: std::env::current_exe()?.with_file_name("cua-driver"),
                 home: data_folder(&instance)?,
                 patience: PATIENCE_WITH_CUA_DRIVER,
             })),
             person: person.clone(),
+            config: config.clone(),
+            real_input: Arc::new(RealInput::new(WindowsHands, person.clone())),
         }),
     })?);
     listener
         .serve(move |request| {
             let network = Arc::clone(&network);
+            let idle_time = config.idle_time().unwrap_or(USUAL_IDLE_TIME);
             let person = person.clone();
-            async move { answer(&network, &person, request).await }
+            async move { answer(&network, || person.presence(idle_time), request).await }
         })
         .await?;
     Ok(())
@@ -87,7 +95,7 @@ fn data_folder(instance: &Instance) -> anyhow::Result<PathBuf> {
 
 async fn answer(
     network: &Arc<Network>,
-    person: &PersonWatch,
+    presence_here: impl Fn() -> Presence,
     request: AppRequest,
 ) -> Answered<AppReply> {
     let reply = match request {
@@ -101,7 +109,7 @@ async fn answer(
         }
         AppRequest::Whereabouts => {
             let elsewhere = presence_elsewhere(network).await;
-            let here = person.presence();
+            let here = presence_here();
             AppReply::Whereabouts(Whereabouts { here, elsewhere })
         }
         AppRequest::Computers => {
@@ -152,6 +160,26 @@ async fn answer(
             act,
         } => {
             let request = RemoteRequest::Act { agent, act };
+            AppReply::Act(match network.ask(computer, &request).await {
+                Ok(RemoteAnswer {
+                    reply: RemoteReply::Done(effect),
+                    ..
+                }) => Ok(effect),
+                Ok(_) => Err(Obstacle::NoAnswer),
+                Err(obstacle) => Err(obstacle),
+            })
+        }
+        AppRequest::UseRealInput {
+            computer,
+            agent,
+            act,
+            wait_seconds,
+        } => {
+            let request = RemoteRequest::UseRealInput {
+                agent,
+                act,
+                wait_seconds,
+            };
             AppReply::Act(match network.ask(computer, &request).await {
                 Ok(RemoteAnswer {
                     reply: RemoteReply::Done(effect),
