@@ -13,7 +13,7 @@ use crate::{
 };
 
 #[derive(Serialize)]
-struct Answer {
+pub struct Answer {
     computer: ComputerName,
     permission: Permission,
     allowed: bool,
@@ -65,30 +65,41 @@ pub async fn check(
     json: bool,
 ) -> anyhow::Result<ExitCode> {
     let app = RunningApp::of(instance)?;
+    let answer = ask(&app, computer, permission).await?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&answer)?);
+    } else if let Some(problem) = &answer.problem {
+        eprintln!("{problem}");
+    } else {
+        println!(
+            "{} lets this computer {}",
+            answer.computer,
+            deed(permission)
+        );
+    }
+    Ok(if answer.allowed {
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::FAILURE
+    })
+}
+
+pub async fn ask(
+    app: &RunningApp,
+    computer: &str,
+    permission: Permission,
+) -> anyhow::Result<Answer> {
     let Computer { id, name, .. } = app.computer(computer).await?;
     let problem = app
         .check(id, permission)
         .await?
         .err()
         .map(|obstacle| explain(&name, &obstacle));
-    let allowed = problem.is_none();
-    if json {
-        let answer = Answer {
-            computer: name,
-            permission,
-            allowed,
-            problem,
-        };
-        println!("{}", serde_json::to_string_pretty(&answer)?);
-    } else if let Some(problem) = problem {
-        eprintln!("{problem}");
-    } else {
-        println!("{name} lets this computer {}", deed(permission));
-    }
-    Ok(if allowed {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
+    Ok(Answer {
+        computer: name,
+        permission,
+        allowed: problem.is_none(),
+        problem,
     })
 }
 

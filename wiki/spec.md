@@ -2,7 +2,7 @@
 
 Seam replaces Synergy for daily use on Windows 11, and lets agents see and control the same computers. The [glossary](GLOSSARY.md) defines the terms.
 
-So far `seam status`, pairing, the connection between paired computers, permissions, screenshots, background control, real input, the list of computers, and the sign, stop hotkey and log are built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
+So far `seam status`, pairing, the connection between paired computers, permissions, screenshots, background control, real input, the list of computers, the sign, stop hotkey and log, and the MCP server are built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
 
 ## Scope
 
@@ -39,7 +39,7 @@ An agent names the computer it means in every command. It can:
 4. Click, type, scroll and press keys.
 5. Move the shared pointer to a computer.
 
-The CLI is the main interface, with JSON output on every command. An MCP server offers the same commands and returns screenshots as images. Text to type can come from standard input.
+The CLI is the main interface, with JSON output on every command. An MCP server, `seam mcp`, offers the same commands and returns screenshots as images. It shrinks them to what models see in full, and turns a position in such a picture into the right one on the monitor. Text to type can come from standard input.
 
 ### Working at the same time as the person
 

@@ -34,6 +34,7 @@ jobs:
           path: |
             target/agents-at-work.png
             target/sign.png
+            target/mcp.png
           if-no-files-found: ignore
       - name: Drive two copies with the service installed as SYSTEM
         shell: pwsh

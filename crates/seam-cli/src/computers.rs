@@ -9,7 +9,7 @@ use crate::{app::RunningApp, obstacle::explain, permissions};
 const SAME_MOMENT: Duration = Duration::from_secs(1);
 
 #[derive(Serialize)]
-struct Listed {
+pub struct Listed {
     this_computer: ThisComputer,
     paired: Vec<Paired>,
 }
@@ -41,7 +41,16 @@ enum Person {
 }
 
 pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
-    let app = RunningApp::of(instance)?;
+    let listed = list(&RunningApp::of(instance)?).await?;
+    if json {
+        println!("{}", serde_json::to_string_pretty(&listed)?);
+    } else {
+        print(&listed);
+    }
+    Ok(())
+}
+
+pub async fn list(app: &RunningApp) -> anyhow::Result<Listed> {
     let (name, id) = app.this_computer().await?;
     let computers = app.computers().await?;
     let Whereabouts { here, elsewhere } = app.whereabouts().await?;
@@ -69,7 +78,7 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
             may: computer.may,
         }
     };
-    let listed = Listed {
+    Ok(Listed {
         this_computer: ThisComputer {
             id,
             name,
@@ -77,13 +86,7 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
             person: here.into(),
         },
         paired: computers.into_iter().map(describe).collect(),
-    };
-    if json {
-        println!("{}", serde_json::to_string_pretty(&listed)?);
-    } else {
-        print(&listed);
-    }
-    Ok(())
+    })
 }
 
 fn home_computer(

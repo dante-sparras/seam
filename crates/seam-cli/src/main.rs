@@ -3,9 +3,11 @@ mod computers;
 mod control;
 mod elevation;
 mod log;
+mod mcp;
 mod obstacle;
 mod pair;
 mod permissions;
+mod pictures;
 mod real;
 mod screenshot;
 mod status;
@@ -90,6 +92,13 @@ enum Command {
                       idle, and stops as soon as they touch anything."
     )]
     Real(real::Real),
+    #[command(
+        about = "Offer the commands for agents as an MCP server",
+        long_about = "Offer the commands for agents as an MCP server on standard input and output. \
+                      The program that runs the agent starts it, such as with: \
+                      claude mcp add seam -- seam mcp"
+    )]
+    Mcp(mcp::Options),
     #[command(about = "Show what agents did on this computer")]
     Log(log::Wanted),
     #[command(
@@ -125,6 +134,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         Command::Type(wanted) => control::type_text(&instance, wanted).await?,
         Command::Press(press) => control::press(&instance, press).await?,
         Command::Scroll(scroll) => control::scroll(&instance, scroll).await?,
+        Command::Mcp(options) => mcp::serve(&instance, options).await?,
         Command::Log(wanted) => log::show(&instance, &wanted)?,
         Command::Real(real) => real::perform(&instance, real).await?,
         Command::Check {
