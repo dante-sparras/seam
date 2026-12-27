@@ -32,10 +32,11 @@ use windows::{
             WindowsAndMessaging::{
                 CreateWindowExW, DefWindowProcW, DispatchMessageW, GetClientRect, GetMessageW,
                 GetSystemMetrics, GetWindowTextW, HWND_TOPMOST, LWA_ALPHA, MSG, PostMessageW,
-                RegisterClassW, SM_CXSCREEN, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+                RegisterClassW, SM_CXSCREEN, SW_HIDE, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
                 SetLayeredWindowAttributes, SetWindowPos, SetWindowTextW, ShowWindow, WM_APP,
-                WM_CLOSE, WM_HOTKEY, WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+                WM_CLOSE, WM_DISPLAYCHANGE, WM_DPICHANGED, WM_HOTKEY, WM_PAINT, WNDCLASSW,
+                WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
+                WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
     },
@@ -43,6 +44,7 @@ use windows::{
 };
 
 const ORDERS_ARRIVED: u32 = WM_APP + 1;
+const SCREEN_CHANGED: u32 = WM_APP + 2;
 const HOTKEYS: [i32; 2] = [1, 2];
 const BACKGROUND: COLORREF = COLORREF(0x0024_1C8F);
 const FOREGROUND: COLORREF = COLORREF(0x00FF_FFFF);
@@ -203,11 +205,20 @@ fn use_hotkey(window: HWND, code: HotkeyCode, current: &mut Option<i32>) -> Resu
 }
 
 fn show(window: HWND, text: &str) {
+    let _ = unsafe { SetWindowTextW(window, &HSTRING::from(text)) };
+    lay_out(window);
+    let while_hidden = dpi_of(window);
+    let _ = unsafe { ShowWindow(window, SW_SHOWNOACTIVATE) };
+    let scaling_changed_while_hidden = dpi_of(window) != while_hidden;
+    if scaling_changed_while_hidden {
+        lay_out(window);
+    }
+}
+
+fn lay_out(window: HWND) {
     let scaled = |size: i32| size * dpi_of(window) / NORMAL_DPI;
-    let text = HSTRING::from(text);
-    let _ = unsafe { SetWindowTextW(window, &text) };
     let widest = unsafe { GetSystemMetrics(SM_CXSCREEN) };
-    let width = (width_of(window, &text) + 2 * scaled(SIDE)).min(widest);
+    let width = (width_of(window, &text_of(window)) + 2 * scaled(SIDE)).min(widest);
     let height = scaled(HEIGHT);
     let left = (widest - width) / 2;
     let shape = unsafe { CreateRoundRectRgn(0, -height, width + 1, height + 1, height, height) };
@@ -220,10 +231,16 @@ fn show(window: HWND, text: &str) {
             0,
             width,
             height,
-            SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            SWP_NOACTIVATE,
         )
     };
     let _ = unsafe { InvalidateRect(Some(window), None, true) };
+}
+
+fn text_of(window: HWND) -> Vec<u16> {
+    let mut text = [0; 512];
+    let length = unsafe { GetWindowTextW(window, &mut text) }.max(0) as usize;
+    text[..length].to_vec()
 }
 
 fn dpi_of(window: HWND) -> i32 {
@@ -264,7 +281,7 @@ impl Drop for Font {
     }
 }
 
-fn width_of(window: HWND, text: &HSTRING) -> i32 {
+fn width_of(window: HWND, text: &[u16]) -> i32 {
     let font = Font::for_window(window);
     let mut size = SIZE::default();
     unsafe {
@@ -287,6 +304,14 @@ unsafe extern "system" fn respond(
         paint(window);
         return LRESULT(0);
     }
+    if [WM_DPICHANGED, WM_DISPLAYCHANGE].contains(&message) {
+        let _ = unsafe { PostMessageW(Some(window), SCREEN_CHANGED, WPARAM(0), LPARAM(0)) };
+        return LRESULT(0);
+    }
+    if message == SCREEN_CHANGED {
+        lay_out(window);
+        return LRESULT(0);
+    }
     let another_program_wants_it_gone = message == WM_CLOSE;
     if another_program_wants_it_gone {
         return LRESULT(0);
@@ -295,8 +320,7 @@ unsafe extern "system" fn respond(
 }
 
 fn paint(window: HWND) {
-    let mut text = [0; 512];
-    let length = unsafe { GetWindowTextW(window, &mut text) }.max(0) as usize;
+    let mut text = text_of(window);
     let font = Font::for_window(window);
     let mut area = RECT::default();
     let mut painting = PAINTSTRUCT::default();
@@ -311,7 +335,7 @@ fn paint(window: HWND) {
         SetTextColor(context, FOREGROUND);
         DrawTextW(
             context,
-            &mut text[..length],
+            &mut text,
             &mut area,
             DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
         );

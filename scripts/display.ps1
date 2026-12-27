@@ -129,6 +129,13 @@ namespace Seam
             return CenterOf(FindWindowW("SeamSign", text));
         }
 
+        public static int HeightOfSign(string text)
+        {
+            Edges edges;
+            GetWindowRect(FindWindowW("SeamSign", text), out edges);
+            return edges.Bottom - edges.Top;
+        }
+
         public static bool SignIsHit(string text)
         {
             var sign = FindWindowW("SeamSign", text);

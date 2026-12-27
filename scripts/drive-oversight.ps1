@@ -62,6 +62,7 @@ try {
         Assert-Equal $true ([Seam.Display]::ShowsSign($sign)) 'sign while an agent acts'
         Assert-Equal $before ([Seam.Display]::PointerAndFocus()) 'pointer and focus with the sign'
         Assert-Equal $false ([Seam.Display]::SignIsHit($sign)) 'sign getting in the way of a click'
+        Assert-Equal 32 ([Seam.Display]::HeightOfSign($sign)) 'height of the sign at 100%'
         $picture = [Drawing.Bitmap]::new(1920, 300)
         [Drawing.Graphics]::FromImage($picture).CopyFromScreen(0, 0, 0, 0, $picture.Size)
         $picture.Save((Join-Path $PSScriptRoot '../target/sign.png'))
@@ -105,6 +106,11 @@ try {
         Assert-Equal $clicks (Read-Report $report).clicks 'clicks while agents were stopped'
         & $seam click @onLaptop --element (Get-SaveButton)
         Wait-Until 'click after agents were let back' { (Read-Report $report).clicks -eq $clicks + 1 }
+
+        Wait-Until 'sign gone before the scaling changes' { -not [Seam.Display]::ShowsSign($sign) } -Seconds 8
+        Set-Display 1920 1080 150
+        & $seam click @onLaptop --element (Get-SaveButton)
+        Assert-Equal 48 ([Seam.Display]::HeightOfSign($sign)) 'height of the sign at 150%'
 
         $log = @(& $seam log --last 100 --json --instance $laptop)
         Assert-Equal $false (($log -join "`n") -match 'horse') 'secret text in the log'
