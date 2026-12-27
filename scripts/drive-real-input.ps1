@@ -31,14 +31,26 @@ function Get-CenterOf([string] $Name) {
     [Seam.Display]::CenterOf([IntPtr] (Read-Report $report).$Name)
 }
 
+function Get-SettledCenterOf([string] $Name) {
+    $before = ''
+    while (($center = Get-CenterOf $Name) -ne $before) {
+        $before = $center
+        Start-Sleep -Milliseconds 700
+    }
+    $center
+}
+
 function Assert-ClickLands([string] $When) {
     $clicks = (Read-Report $report).clicks
-    $center = Get-CenterOf 'saveHandle'
+    $center = Get-SettledCenterOf 'saveHandle'
     & $seam real click --at $center --wait 10 @onLaptop
     Assert-Equal 0 $LASTEXITCODE "exit code of a click $When"
-    Wait-Until "click $When" { (Read-Report $report).clicks -eq $clicks + 1 }
     [Seam.Display]::UsePhysicalPixels()
     Assert-Equal $center ([Seam.Display]::PointerAndFocus() -split ' ')[0] "pointer being exactly there $When"
+    Assert-Equal $center (Get-CenterOf 'saveHandle') "button still being there $When"
+    $x, $y = $center -split ','
+    Assert-Equal $true ([Seam.Display]::Hits([IntPtr] (Read-Report $report).saveHandle, $x, $y)) "button being on top there $When"
+    Wait-Until "click $When" { (Read-Report $report).clicks -eq $clicks + 1 }
 }
 
 try {
