@@ -827,6 +827,7 @@ dependencies = [
  "seam-ipc",
  "tokio",
  "windows",
+ "windows-registry",
  "windows-service",
 ]
 

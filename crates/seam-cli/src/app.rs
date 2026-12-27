@@ -26,7 +26,7 @@ impl RunningApp {
 
     pub async fn this_computer(&self) -> anyhow::Result<(ComputerName, ComputerId)> {
         match self.ask(&AppRequest::ThisComputer).await? {
-            AppReply::ThisComputer { name, id } => Ok((name, id)),
+            AppReply::ThisComputer { name, id, .. } => Ok((name, id)),
             other => bail!("the app gave an unexpected answer: {other:?}"),
         }
     }

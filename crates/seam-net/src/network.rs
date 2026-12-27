@@ -102,7 +102,7 @@ struct State {
     links: Links,
     nearby: HashMap<ComputerId, Nearby>,
     attempt: Attempt,
-    places: HashMap<ComputerId, Arc<Semaphore>>,
+    places: HashMap<(ComputerId, bool), Arc<Semaphore>>,
 }
 
 struct Shared {
@@ -609,7 +609,7 @@ impl Shared {
         let place = Arc::clone(
             self.state()
                 .places
-                .entry(from)
+                .entry((from, request.ends_with_its_asker()))
                 .or_insert_with(|| Arc::new(Semaphore::new(REQUESTS_AT_ONCE_FROM_ONE_COMPUTER))),
         );
         let ends_with_its_asker = request.ends_with_its_asker();
@@ -685,7 +685,9 @@ impl Shared {
             }
             Ok(Ok(_)) => failed("the answer is too large to send"),
             Ok(Err(obstacle)) => without_payload(obstacle),
-            Err(_) => failed("it took too long"),
+            Err(_) => {
+                failed("it took too long, and part of it may have happened. Look before you go on")
+            }
         }
     }
 

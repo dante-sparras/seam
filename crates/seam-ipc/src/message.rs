@@ -93,7 +93,11 @@ pub enum AppRequest {
 #[serde(rename_all = "snake_case")]
 pub enum AppReply {
     Status(Status),
-    ThisComputer { name: ComputerName, id: ComputerId },
+    ThisComputer {
+        name: ComputerName,
+        id: ComputerId,
+        config_problem: Option<String>,
+    },
     Computers(Vec<Computer>),
     Whereabouts(Whereabouts),
     Pairing(Pairing),

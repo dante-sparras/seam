@@ -7,7 +7,8 @@ use anyhow::Context;
 use clap::Parser;
 use seam_control::{BackgroundControl, CuaSettings};
 use seam_core::{
-    ComputerId, ComputerName, Instance, Obstacle, PermissionStore, Presence, USUAL_IDLE_TIME,
+    ComputerId, ComputerName, Effect, Instance, Obstacle, PermissionStore, Presence,
+    USUAL_IDLE_TIME,
 };
 use seam_input::{PersonWatch, RealInput, WindowsHands};
 use seam_ipc::{
@@ -80,9 +81,8 @@ async fn main() -> anyhow::Result<()> {
     listener
         .serve(move |request| {
             let network = Arc::clone(&network);
-            let idle_time = config.idle_time().unwrap_or(USUAL_IDLE_TIME);
-            let person = person.clone();
-            async move { answer(&network, || person.presence(idle_time), request).await }
+            let (person, config) = (person.clone(), config.clone());
+            async move { answer(&network, &person, &config, request).await }
         })
         .await?;
     Ok(())
@@ -95,7 +95,8 @@ fn data_folder(instance: &Instance) -> anyhow::Result<PathBuf> {
 
 async fn answer(
     network: &Arc<Network>,
-    presence_here: impl Fn() -> Presence,
+    person: &PersonWatch,
+    config: &ConfigFile,
     request: AppRequest,
 ) -> Answered<AppReply> {
     let reply = match request {
@@ -105,11 +106,12 @@ async fn answer(
             AppReply::ThisComputer {
                 name: name.clone(),
                 id,
+                config_problem: config.idle_time().err(),
             }
         }
         AppRequest::Whereabouts => {
             let elsewhere = presence_elsewhere(network).await;
-            let here = presence_here();
+            let here = person.presence(config.idle_time().unwrap_or(USUAL_IDLE_TIME));
             AppReply::Whereabouts(Whereabouts { here, elsewhere })
         }
         AppRequest::Computers => {
@@ -160,14 +162,7 @@ async fn answer(
             act,
         } => {
             let request = RemoteRequest::Act { agent, act };
-            AppReply::Act(match network.ask(computer, &request).await {
-                Ok(RemoteAnswer {
-                    reply: RemoteReply::Done(effect),
-                    ..
-                }) => Ok(effect),
-                Ok(_) => Err(Obstacle::NoAnswer),
-                Err(obstacle) => Err(obstacle),
-            })
+            AppReply::Act(effect_of(network, computer, &request).await)
         }
         AppRequest::UseRealInput {
             computer,
@@ -180,14 +175,7 @@ async fn answer(
                 act,
                 wait_seconds,
             };
-            AppReply::Act(match network.ask(computer, &request).await {
-                Ok(RemoteAnswer {
-                    reply: RemoteReply::Done(effect),
-                    ..
-                }) => Ok(effect),
-                Ok(_) => Err(Obstacle::NoAnswer),
-                Err(obstacle) => Err(obstacle),
-            })
+            AppReply::Act(effect_of(network, computer, &request).await)
         }
         AppRequest::WaitToPair => {
             network.wait_to_pair();
@@ -208,6 +196,20 @@ async fn answer(
 
 fn pairing_on(network: &Network) -> AppReply {
     AppReply::Pairing(describe_pairing(network.pairing()))
+}
+
+async fn effect_of(
+    network: &Network,
+    computer: ComputerId,
+    request: &RemoteRequest,
+) -> Result<Effect, Obstacle> {
+    match network.ask(computer, request).await? {
+        RemoteAnswer {
+            reply: RemoteReply::Done(effect),
+            ..
+        } => Ok(effect),
+        _ => Err(Obstacle::NoAnswer),
+    }
 }
 
 async fn presence_elsewhere(

@@ -22,5 +22,7 @@ pub use permissions::{
     Change, ChangeablePermissions, Permission, PermissionStore, Permissions, UnknownPermission,
 };
 pub use presence::{Presence, USUAL_IDLE_TIME};
-pub use program_files::{SERVICE_PROGRAM, folder_only_administrators_can_change};
+pub use program_files::{
+    SERVICE_PROGRAM, folder_only_administrators_can_change, is_service_program,
+};
 pub use real_act::{InvalidKeys, Key, KeyCombination, Modifier, Position, RealAct};

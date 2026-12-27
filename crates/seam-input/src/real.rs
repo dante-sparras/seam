@@ -10,10 +10,11 @@ use tokio::{
 use crate::plan::{PlanError, Unit, units_of};
 
 const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_millis(50);
-const PAUSE_BETWEEN_UNITS: Duration = Duration::from_millis(15);
+const PAUSE_BETWEEN_UNITS: Duration = Duration::from_millis(5);
 
 pub trait Hands: Send + Sync {
     fn may_reach(&self, unit: &Unit) -> Result<(), String>;
+    fn focused_window(&self) -> usize;
     fn person_holds_something(&self) -> bool;
     fn send(&self, unit: &Unit) -> io::Result<()>;
 }
@@ -39,8 +40,12 @@ pub enum Trouble {
     AnotherAgent,
     #[error("it is not allowed any more")]
     NotAllowed,
+    #[error("the focus moved to another window")]
+    FocusMoved,
     #[error("{0}")]
     OutOfReach(String),
+    #[error("{0}, and part of it had already happened. Look before you go on")]
+    HalfDone(Box<Trouble>),
     #[error(transparent)]
     Plan(#[from] PlanError),
     #[error("Windows did not take the input: {0}")]
@@ -65,30 +70,67 @@ impl<H: Hands, P: Person> RealInput<H, P> {
     pub async fn perform(&self, act: RealAct, rules: Rules<'_>) -> Result<(), Trouble> {
         let units = units_of(act)?;
         let deadline = Instant::now() + rules.wait;
-        let _turn = timeout_at(deadline, self.turn.lock())
-            .await
-            .map_err(|_| Trouble::AnotherAgent)?;
-        while self.is_person_active(rules.idle_time) {
+        loop {
+            self.wait_until_idle(rules.idle_time, deadline).await?;
+            let _turn = timeout_at(deadline, self.turn.lock())
+                .await
+                .map_err(|_| Trouble::AnotherAgent)?;
+            let before = self.person.last_input();
+            if !self.is_person_active(rules.idle_time) {
+                return self.send_all(&units, before, rules.is_still_allowed).await;
+            }
+        }
+    }
+
+    async fn wait_until_idle(&self, idle_time: Duration, deadline: Instant) -> Result<(), Trouble> {
+        while self.is_person_active(idle_time) {
             if Instant::now() >= deadline {
                 return Err(Trouble::PersonActive);
             }
             sleep(PAUSE_BETWEEN_LOOKS).await;
         }
+        Ok(())
+    }
 
-        let before = self.person.last_input();
+    async fn send_all(
+        &self,
+        units: &[Unit],
+        before: u64,
+        is_still_allowed: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<(), Trouble> {
+        let focus = self.hands.focused_window();
         for (index, unit) in units.iter().enumerate() {
             if index > 0 {
                 sleep(PAUSE_BETWEEN_UNITS).await;
             }
-            if self.person.last_input() != before {
-                return Err(Trouble::PersonTookOver);
-            }
-            if !(rules.is_still_allowed)() {
-                return Err(Trouble::NotAllowed);
-            }
-            self.hands.may_reach(unit).map_err(Trouble::OutOfReach)?;
-            self.hands.send(unit)?;
+            self.send_one(unit, before, focus, is_still_allowed)
+                .map_err(|trouble| match trouble {
+                    trouble if index == 0 => trouble,
+                    Trouble::PersonTookOver => Trouble::PersonTookOver,
+                    trouble => Trouble::HalfDone(Box::new(trouble)),
+                })?;
         }
+        Ok(())
+    }
+
+    fn send_one(
+        &self,
+        unit: &Unit,
+        before: u64,
+        focus: usize,
+        is_still_allowed: &(dyn Fn() -> bool + Send + Sync),
+    ) -> Result<(), Trouble> {
+        if self.person.last_input() != before {
+            return Err(Trouble::PersonTookOver);
+        }
+        if !is_still_allowed() {
+            return Err(Trouble::NotAllowed);
+        }
+        if matches!(unit, Unit::Write(_)) && self.hands.focused_window() != focus {
+            return Err(Trouble::FocusMoved);
+        }
+        self.hands.may_reach(unit).map_err(Trouble::OutOfReach)?;
+        self.hands.send(unit)?;
         Ok(())
     }
 
@@ -117,6 +159,9 @@ mod tests {
         touches_after: Arc<AtomicUsize>,
         is_holding: Arc<AtomicBool>,
         is_allowed: Arc<AtomicBool>,
+        focus: Arc<AtomicUsize>,
+        focus_moves_after: Arc<AtomicUsize>,
+        touches_while_looking: Arc<AtomicBool>,
     }
 
     impl Room {
@@ -129,6 +174,9 @@ mod tests {
                 touches_after: Arc::new(AtomicUsize::new(usize::MAX)),
                 is_holding: Arc::default(),
                 is_allowed: Arc::new(AtomicBool::new(true)),
+                focus: Arc::default(),
+                focus_moves_after: Arc::new(AtomicUsize::new(usize::MAX)),
+                touches_while_looking: Arc::default(),
             }
         }
 
@@ -182,7 +230,14 @@ mod tests {
             Ok(())
         }
 
+        fn focused_window(&self) -> usize {
+            self.focus.load(Ordering::Relaxed)
+        }
+
         fn person_holds_something(&self) -> bool {
+            if self.touches_while_looking.swap(false, Ordering::Relaxed) {
+                self.touch();
+            }
             self.is_holding.load(Ordering::Relaxed)
         }
 
@@ -191,6 +246,9 @@ mod tests {
             sent.push(unit.clone());
             if sent.len() == self.touches_after.load(Ordering::Relaxed) {
                 self.touch();
+            }
+            if sent.len() == self.focus_moves_after.load(Ordering::Relaxed) {
+                self.focus.store(1, Ordering::Relaxed);
             }
             Ok(())
         }
@@ -287,6 +345,54 @@ mod tests {
 
         assert!(matches!(result, Err(Trouble::NotAllowed)), "{result:?}");
         assert_eq!(room.typed(), "");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_key_pressed_during_the_last_look_is_noticed() {
+        let room = Room::with_person_idle_for(IDLE_TIME);
+        room.touches_while_looking.store(true, Ordering::Relaxed);
+
+        let result = room.type_text(Duration::ZERO).await;
+
+        assert!(result.is_err());
+        assert_eq!(room.typed(), "");
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn typing_stops_when_the_focus_moves() {
+        let room = Room::with_person_idle_for(IDLE_TIME);
+        room.focus_moves_after.store(2, Ordering::Relaxed);
+
+        let trouble = room
+            .type_text(Duration::ZERO)
+            .await
+            .map_err(|it| it.to_string());
+
+        assert_eq!(
+            trouble,
+            Err(
+                "the focus moved to another window, and part of it had already happened. \
+                 Look before you go on"
+                    .to_owned()
+            )
+        );
+        assert_eq!(room.typed(), LONG_TEXT[..16]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn an_agent_that_waits_for_the_person_does_not_hide_that_they_are_active() {
+        let room = Room::with_person_idle_for(Duration::ZERO);
+        let real = RealInput::new(room.clone(), room.clone());
+
+        let (_, impatient) = tokio::join!(
+            room.type_with(&real, Duration::from_secs(1)),
+            room.type_with(&real, Duration::ZERO),
+        );
+
+        assert!(
+            matches!(impatient, Err(Trouble::PersonActive)),
+            "{impatient:?}"
+        );
     }
 
     #[tokio::test(start_paused = true)]

@@ -7,7 +7,7 @@ use seam_core::{
 use serde::{Deserialize, Serialize};
 
 pub const LONGEST_WAIT_FOR_THE_PERSON: Duration = Duration::from_secs(60);
-const TIME_FOR_THE_LONGEST_TEXT: Duration = Duration::from_secs(75);
+const TIME_FOR_THE_LONGEST_TEXT: Duration = Duration::from_secs(85);
 pub(crate) const TIME_ON_THE_WAY: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

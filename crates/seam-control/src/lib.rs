@@ -16,6 +16,8 @@ pub enum ControlError {
     Screen(#[from] ScreenError),
     #[error("too many agents from that computer are at work")]
     TooManyAgents,
+    #[error("only the person may answer Seam's own question")]
+    OnlyForThePerson,
     #[error("there is no window {0}")]
     NoSuchWindow(u32),
     #[error("there is no window at that position")]

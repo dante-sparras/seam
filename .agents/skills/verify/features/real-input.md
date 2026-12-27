@@ -29,7 +29,9 @@ The rules are also tested without a real mouse or keyboard, in `crates/seam-inpu
 ## Gotchas
 
 - A text is sent 8 characters at a time, and a click or combination as one unit. The person stops it between units, so nothing stays held down.
-- When the person takes over, part of a text may have been typed.
+- When the person takes over, or the focus moves to another window, part of a text may have been typed. The answer says so.
+- When the agent's computer drops off the network, the other one can go on for up to 9 seconds.
+- Neither real input nor background control can answer Seam's own question about permissions.
 - Windows that run as administrator, the lock screen and administrator prompts are refused.
 - Ctrl+Alt+Delete is refused, and Windows ignores Win+L from a program.
 - The pointer stays where the agent put it.

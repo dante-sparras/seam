@@ -14,6 +14,8 @@ pub struct ConfigFile(PathBuf);
 struct Config {
     #[serde(default)]
     agents: Agents,
+    #[serde(default, rename = "layout")]
+    _layout_for_crossing: toml::Table,
 }
 
 #[derive(Default, Deserialize)]
@@ -63,7 +65,7 @@ mod tests {
         assert_eq!(missing.idle_time(), Ok(Duration::from_secs(3)));
         assert_eq!(idle_time(""), Ok(Duration::from_secs(3)));
         assert_eq!(
-            idle_time("[agents]\nidle_seconds = 20"),
+            idle_time("[layout.desktop]\nright = \"laptop\"\n\n[agents]\nidle_seconds = 20"),
             Ok(Duration::from_secs(20))
         );
     }

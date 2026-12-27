@@ -63,10 +63,13 @@ try {
         $active = (& $seam real type 'too early' @onLaptop 2>&1) -join ' '
         Assert-Equal 1 $LASTEXITCODE 'exit code while the person is active'
         Assert-Equal $true ($active -match 'user is active') 'reason while the person is active'
+        & $seam real click --at (Get-CenterOf 'noteHandle') --wait 10 @onLaptop
+        Assert-Equal 0 $LASTEXITCODE 'exit code of a click after a wait'
         $text = 'Räksmörgås 🦐 <done>'
-        $text | & $seam real type --wait 10 @onLaptop
-        Assert-Equal 0 $LASTEXITCODE 'exit code of typing after a wait'
-        Wait-Until 'typed text, and nothing from before' { (Read-Report $report).text.Trim() -eq $text }
+        $text | & $seam real type @onLaptop
+        Assert-Equal 0 $LASTEXITCODE 'exit code of typing'
+        Start-Sleep -Seconds 1
+        Assert-Equal $text (Read-Report $report).text.Trim() 'typed text, with nothing from before'
         Assert-Equal 'idle' (& $seam computers --json --instance $desktop | ConvertFrom-Json).paired[0].person.state 'person after an agent typed'
 
         & $seam real press ctrl+a @onLaptop
@@ -110,6 +113,7 @@ try {
         Set-Content -LiteralPath $config -Value "[agents]`nidle_seconds = 0"
         $wrong = (& $seam real press f24 @onLaptop 2>&1) -join ' '
         Assert-Equal $true ($wrong -match 'config.toml is wrong: idle_seconds is 0') 'mistake in the config file being told'
+        Assert-Equal $true (((& $seam status --instance $laptop) -join ' ') -match 'Config: .*idle_seconds is 0') 'mistake in the config file shown in the status'
         Remove-Item -LiteralPath $config
 
         Set-Display 1920 1080 150

@@ -2,10 +2,11 @@
 
 use seam_core::{Key, KeyCombination, Modifier};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_F1, VK_HOME,
-    VK_INSERT, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN, VK_RIGHT, VK_SHIFT,
-    VK_SPACE, VK_TAB, VK_UP, VkKeyScanW,
+    GetKeyboardLayout, HKL, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END,
+    VK_ESCAPE, VK_F1, VK_HOME, VK_INSERT, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN,
+    VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP, VkKeyScanExW,
 };
+use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
 const SHIFT: u16 = 1;
 const CTRL: u16 = 2;
@@ -56,11 +57,16 @@ pub fn is_extended(key: VIRTUAL_KEY) -> bool {
     .contains(&key)
 }
 
+fn layout_of_the_focused_window() -> HKL {
+    let thread = unsafe { GetWindowThreadProcessId(GetForegroundWindow(), None) };
+    unsafe { GetKeyboardLayout(thread) }
+}
+
 fn key_of(character: char) -> Result<(VIRTUAL_KEY, Vec<Modifier>), String> {
-    let missing = || format!("the keyboard layout there has no key for {character}");
+    let missing = || format!("the keyboard layout of that window has no key for {character}");
     let lower = character.to_lowercase().next().unwrap_or(character);
     let unit = u16::try_from(u32::from(lower)).map_err(|_| missing())?;
-    let found = unsafe { VkKeyScanW(unit) };
+    let found = unsafe { VkKeyScanExW(unit, layout_of_the_focused_window()) };
     if found == -1 {
         return Err(missing());
     }

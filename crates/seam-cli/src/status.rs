@@ -20,6 +20,8 @@ struct Report {
 struct ThisComputer {
     name: ComputerName,
     id: ComputerId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    config_problem: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -45,7 +47,15 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
         ask(&app, &AppRequest::ThisComputer)
     );
     let this_computer = match this_computer.map(|answer| answer.reply) {
-        Ok(AppReply::ThisComputer { name, id }) => Some(ThisComputer { name, id }),
+        Ok(AppReply::ThisComputer {
+            name,
+            id,
+            config_problem,
+        }) => Some(ThisComputer {
+            name,
+            id,
+            config_problem,
+        }),
         _ => None,
     };
     let app = condition(app, |reply| match reply {
@@ -63,8 +73,16 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!("App:     {}\nService: {}", report.app, report.service);
-        if let Some(ThisComputer { name, id }) = report.this_computer {
+        if let Some(ThisComputer {
+            name,
+            id,
+            config_problem,
+        }) = report.this_computer
+        {
             println!("Name:    {name}\nKey:     {}", id.start());
+            if let Some(problem) = config_problem {
+                println!("Config:  {problem}");
+            }
         }
     }
     Ok(())

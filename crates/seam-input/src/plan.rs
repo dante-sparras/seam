@@ -5,11 +5,16 @@ use thiserror::Error;
 const LONGEST_TEXT: usize = 20_000;
 const CHARACTERS_AT_ONCE: usize = 8;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Place {
+    pub left: i32,
+    pub top: i32,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Unit {
-    PointTo { left: i32, top: i32 },
-    Click(MouseButton),
-    Scroll(Direction, u8),
+    ClickAt(Place, MouseButton),
+    ScrollAt(Place, Direction),
     Press(KeyCombination),
     Write(String),
 }
@@ -32,30 +37,21 @@ pub fn units_of(act: RealAct) -> Result<Vec<Unit>, PlanError> {
             is_double,
         } => {
             let clicks = if is_double { 2 } else { 1 };
-            let mut units = vec![point_to(at)?];
-            units.extend(std::iter::repeat_n(Unit::Click(button), clicks));
-            units
+            vec![Unit::ClickAt(place_of(at)?, button); clicks]
         }
         RealAct::Scroll {
             at,
             direction,
             amount,
-        } => {
-            let mut units = vec![point_to(at)?];
-            units.extend(std::iter::repeat_n(
-                Unit::Scroll(direction, 1),
-                amount.into(),
-            ));
-            units
-        }
+        } => vec![Unit::ScrollAt(place_of(at)?, direction); amount.into()],
         RealAct::Press { keys } => vec![Unit::Press(keys)],
         RealAct::Type { text } => write(&text)?,
     })
 }
 
-fn point_to(position: Position) -> Result<Unit, ScreenError> {
+fn place_of(position: Position) -> Result<Place, ScreenError> {
     let (left, top) = position_on_the_desktop(position)?;
-    Ok(Unit::PointTo { left, top })
+    Ok(Place { left, top })
 }
 
 fn write(text: &str) -> Result<Vec<Unit>, PlanError> {

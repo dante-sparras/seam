@@ -29,6 +29,7 @@ The last line says which half was skipped.
 
 ## Gotchas
 
+- On a computer where Windows gives administrator rights without asking, `control` is as much as every permission. The question warns about it.
 - Permissions belong to a computer's key, not its name. A computer that is reinstalled has a new key and starts with none.
 - Uninstalling the service removes the permissions too.
 - Permissions can only be changed while the service is installed, because only its copy in Program Files is safe to run as an administrator.

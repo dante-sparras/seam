@@ -1,6 +1,8 @@
 use anyhow::{Context, bail};
 use seam_core::{Change, ComputerId, ComputerName, Instance, Permission, PermissionStore};
 
+use windows_registry::LOCAL_MACHINE;
+
 use crate::question::person_says_yes;
 
 pub fn allow(
@@ -40,10 +42,16 @@ fn question(computer: ComputerId, name: &ComputerName, permissions: &[Permission
         .iter()
         .map(|permission| format!("\n    •  {}", deed(*permission)))
         .collect();
+    let warning = if permissions.contains(&Permission::Control) && approves_silently() {
+        "\n\nWarning: Windows on this computer gives programs administrator rights without asking. \
+         Whoever controls it can therefore change anything on it, also these permissions."
+    } else {
+        ""
+    };
     format!(
         "Let the computer called {name}, and the agents on it, do this to this computer?\n{deeds}\n\n\
          Its key starts with {}. To be sure it is the right computer, run \"seam status\" on it \
-         and compare.",
+         and compare.{warning}",
         computer.start()
     )
 }
@@ -54,4 +62,17 @@ fn deed(permission: Permission) -> &'static str {
         Permission::Control => "Use the mouse and keyboard",
         Permission::SecureDesktop => "Use the login screen and administrator prompts",
     }
+}
+
+fn approves_silently() -> bool {
+    const POLICY: &str = r"SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System";
+    let policy = LOCAL_MACHINE.open(POLICY);
+    let is_zero = |name: &str| {
+        let value = policy
+            .as_ref()
+            .ok()
+            .and_then(|policy| policy.get_u32(name).ok());
+        value == Some(0)
+    };
+    is_zero("ConsentPromptBehaviorAdmin") || is_zero("EnableLUA")
 }

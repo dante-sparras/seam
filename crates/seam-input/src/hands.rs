@@ -2,7 +2,7 @@
 
 use std::io;
 
-use seam_core::{Direction, MouseButton};
+use seam_core::{Direction, MouseButton, is_service_program};
 use seam_screen::{PhysicalPixels, is_ordinary_desktop_shown};
 use windows::Win32::{
     Foundation::{CloseHandle, HANDLE, HWND, POINT},
@@ -18,16 +18,16 @@ use windows::Win32::{
             MOUSEINPUT, MapVirtualKeyW, SendInput, VIRTUAL_KEY, VK_RETURN, VK_TAB,
         },
         WindowsAndMessaging::{
-            GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId,
-            SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
-            WHEEL_DELTA, WindowFromPoint,
+            GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId, SM_CXVIRTUALSCREEN,
+            SM_CYVIRTUALSCREEN, SM_SWAPBUTTON, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, WHEEL_DELTA,
+            WindowFromPoint,
         },
     },
 };
 
 use crate::{
     keys::{in_order_of_pressing, is_extended},
-    plan::Unit,
+    plan::{Place, Unit},
     raw_input::MARK_OF_AN_AGENT,
     real::Hands,
 };
@@ -43,18 +43,25 @@ impl Hands for WindowsHands {
             return Err("its screen is locked or shows an administrator prompt".to_owned());
         }
         let window = match unit {
-            Unit::PointTo { left, top } => unsafe { WindowFromPoint(POINT { x: *left, y: *top }) },
-            Unit::Click(_) | Unit::Scroll(..) => {
-                let mut pointer = POINT::default();
-                unsafe { GetCursorPos(&mut pointer) }.map_err(|error| error.to_string())?;
-                unsafe { WindowFromPoint(pointer) }
-            }
+            Unit::ClickAt(place, _) | Unit::ScrollAt(place, _) => unsafe {
+                WindowFromPoint(POINT {
+                    x: place.left,
+                    y: place.top,
+                })
+            },
             Unit::Press(_) | Unit::Write(_) => unsafe { GetForegroundWindow() },
         };
+        if asks_for_permission(window) {
+            return Err("only the person may answer Seam's own question".to_owned());
+        }
         if runs_as_administrator(window) {
             return Err("that window runs as administrator".to_owned());
         }
         Ok(())
+    }
+
+    fn focused_window(&self) -> usize {
+        unsafe { GetForegroundWindow() }.0 as usize
     }
 
     fn person_holds_something(&self) -> bool {
@@ -67,9 +74,18 @@ impl Hands for WindowsHands {
     }
 }
 
-fn runs_as_administrator(window: HWND) -> bool {
+fn process_of(window: HWND) -> u32 {
     let mut process = 0;
     unsafe { GetWindowThreadProcessId(window, Some(&mut process)) };
+    process
+}
+
+fn asks_for_permission(window: HWND) -> bool {
+    is_service_program(process_of(window))
+}
+
+fn runs_as_administrator(window: HWND) -> bool {
+    let process = process_of(window);
     if process == 0 {
         return false;
     }
@@ -88,23 +104,23 @@ fn runs_as_administrator(window: HWND) -> bool {
 
 fn inputs_of(unit: &Unit) -> io::Result<Vec<INPUT>> {
     Ok(match unit {
-        Unit::PointTo { left, top } => vec![point_to(*left, *top)],
-        Unit::Click(button) => {
-            let (down, up) = match button {
+        Unit::ClickAt(place, button) => {
+            let (down, up) = match as_the_person_sees_it(*button) {
                 MouseButton::Left => (MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP),
                 MouseButton::Right => (MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP),
                 MouseButton::Middle => (MOUSEEVENTF_MIDDLEDOWN, MOUSEEVENTF_MIDDLEUP),
             };
-            vec![mouse(down, 0), mouse(up, 0)]
+            vec![point_to(*place), mouse(down, 0), mouse(up, 0)]
         }
-        Unit::Scroll(direction, amount) => {
-            let turn = i32::from(*amount) * WHEEL_DELTA as i32;
-            vec![match direction {
+        Unit::ScrollAt(place, direction) => {
+            let turn = WHEEL_DELTA as i32;
+            let wheel = match direction {
                 Direction::Up => mouse(MOUSEEVENTF_WHEEL, turn),
                 Direction::Down => mouse(MOUSEEVENTF_WHEEL, -turn),
                 Direction::Right => mouse(MOUSEEVENTF_HWHEEL, turn),
                 Direction::Left => mouse(MOUSEEVENTF_HWHEEL, -turn),
-            }]
+            };
+            vec![point_to(*place), wheel]
         }
         Unit::Press(keys) => {
             let keys = in_order_of_pressing(keys).map_err(io::Error::other)?;
@@ -130,7 +146,16 @@ fn typed(character: char) -> Vec<INPUT> {
     }
 }
 
-fn point_to(left: i32, top: i32) -> INPUT {
+fn as_the_person_sees_it(button: MouseButton) -> MouseButton {
+    let are_swapped = unsafe { GetSystemMetrics(SM_SWAPBUTTON) } != 0;
+    match button {
+        MouseButton::Left if are_swapped => MouseButton::Right,
+        MouseButton::Right if are_swapped => MouseButton::Left,
+        other => other,
+    }
+}
+
+fn point_to(Place { left, top }: Place) -> INPUT {
     let metric = |index| i64::from(unsafe { GetSystemMetrics(index) });
     let scaled = |position: i32, start: i64, length: i64| {
         let middle_of_the_pixel = (i64::from(position) - start) * 2 + 1;
