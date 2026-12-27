@@ -18,6 +18,7 @@ pub enum Obstacle {
     NoAnswer,
     PersonActive,
     PersonTookOver,
+    StoppedByThePerson,
     Failed {
         reason: String,
     },

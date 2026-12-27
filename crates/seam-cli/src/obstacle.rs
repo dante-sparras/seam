@@ -7,6 +7,9 @@ pub fn explain(computer: &ComputerName, obstacle: &Obstacle) -> String {
         Obstacle::PersonActive => format!(
             "user is active on {computer}. Try again later, or use --wait to wait for them to be idle"
         ),
+        Obstacle::StoppedByThePerson => format!(
+            "the person on {computer} has stopped all agents. Only they can let agents back"
+        ),
         Obstacle::PersonTookOver => format!(
             "the person on {computer} took over, so only part of it may have happened. Look before you go on"
         ),

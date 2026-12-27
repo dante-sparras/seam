@@ -31,7 +31,9 @@ jobs:
         if: always()
         with:
           name: agents-at-work
-          path: target/agents-at-work.png
+          path: |
+            target/agents-at-work.png
+            target/sign.png
           if-no-files-found: ignore
       - name: Drive two copies with the service installed as SYSTEM
         shell: pwsh

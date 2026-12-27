@@ -1,9 +1,9 @@
 use std::fmt;
 
-use seam_core::{ComputerId, ComputerName, Instance};
+use seam_core::Instance;
 use seam_ipc::{
-    Answer, AppReply, AppRequest, AskError, Endpoint, ServiceReply, ServiceRequest, Status, ask,
-    current_account,
+    Answer, AppReply, AppRequest, AskError, Endpoint, ServiceReply, ServiceRequest, Status,
+    ThisComputer, ask, current_account,
 };
 use serde::Serialize;
 
@@ -14,14 +14,6 @@ struct Report {
     this_computer: Option<ThisComputer>,
     app: Condition,
     service: Condition,
-}
-
-#[derive(Serialize)]
-struct ThisComputer {
-    name: ComputerName,
-    id: ComputerId,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    config_problem: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -47,15 +39,7 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
         ask(&app, &AppRequest::ThisComputer)
     );
     let this_computer = match this_computer.map(|answer| answer.reply) {
-        Ok(AppReply::ThisComputer {
-            name,
-            id,
-            config_problem,
-        }) => Some(ThisComputer {
-            name,
-            id,
-            config_problem,
-        }),
+        Ok(AppReply::ThisComputer(this_computer)) => Some(this_computer),
         _ => None,
     };
     let app = condition(app, |reply| match reply {
@@ -73,19 +57,29 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
         println!("App:     {}\nService: {}", report.app, report.service);
-        if let Some(ThisComputer {
-            name,
-            id,
-            config_problem,
-        }) = report.this_computer
-        {
-            println!("Name:    {name}\nKey:     {}", id.start());
-            if let Some(problem) = config_problem {
-                println!("Config:  {problem}");
-            }
+        if let Some(this_computer) = report.this_computer {
+            print_this_computer(&this_computer);
         }
     }
     Ok(())
+}
+
+fn print_this_computer(this_computer: &ThisComputer) {
+    println!("Name:    {}", this_computer.name);
+    println!("Key:     {}", this_computer.id.start());
+    let hotkey = this_computer.stop_hotkey.as_deref();
+    match (this_computer.agents_are_stopped, hotkey) {
+        (true, Some(hotkey)) => println!("Agents:  stopped. {hotkey} lets them back"),
+        (true, None) => println!("Agents:  stopped, and no hotkey lets them back"),
+        (false, Some(hotkey)) => println!("Agents:  may work. {hotkey} stops them"),
+        (false, None) => println!("Agents:  may work, and no hotkey stops them"),
+    }
+    if let Some(problem) = &this_computer.stop_hotkey_problem {
+        println!("Hotkey:  {problem}");
+    }
+    if let Some(problem) = &this_computer.config_problem {
+        println!("Config:  {problem}");
+    }
 }
 
 fn condition<R>(

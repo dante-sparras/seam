@@ -6,12 +6,12 @@ use seam_core::{ComputerName, Instance, Monitor, Screenshot, replace_file};
 use seam_ipc::Computer;
 use serde::Serialize;
 
-use crate::{app::RunningApp, obstacle::explain};
+use crate::{app::RunningApp, control::Request, obstacle::explain};
 
 #[derive(Args)]
 pub struct Wanted {
-    #[arg(long, value_name = "COMPUTER", help = "The paired computer to look at")]
-    on: String,
+    #[command(flatten)]
+    request: Request,
     #[arg(
         long,
         value_name = "FILE",
@@ -21,8 +21,6 @@ pub struct Wanted {
     to: Option<PathBuf>,
     #[arg(long, help = "The number of the monitor. Without it, the primary one")]
     monitor: Option<u32>,
-    #[arg(long, help = "Print JSON")]
-    json: bool,
 }
 
 #[derive(Serialize)]
@@ -33,10 +31,13 @@ struct Saved {
     screenshot: Screenshot,
 }
 
-pub async fn save(instance: &Instance, wanted: &Wanted) -> anyhow::Result<()> {
+pub async fn save(instance: &Instance, wanted: Wanted) -> anyhow::Result<()> {
     let app = RunningApp::of(instance)?;
-    let Computer { id, name, .. } = app.computer(&wanted.on).await?;
-    let (screenshot, png) = match app.screenshot(id, wanted.monitor).await? {
+    let Computer { id, name, .. } = app.computer(&wanted.request.on).await?;
+    let (screenshot, png) = match app
+        .screenshot(id, wanted.request.agent, wanted.monitor)
+        .await?
+    {
         Ok(taken) => taken,
         Err(obstacle) => bail!(explain(&name, &obstacle)),
     };
@@ -50,7 +51,7 @@ pub async fn save(instance: &Instance, wanted: &Wanted) -> anyhow::Result<()> {
     let file = std::path::absolute(file)?;
     replace_file(&file, &png).with_context(|| format!("cannot save {}", file.display()))?;
 
-    if wanted.json {
+    if wanted.request.json {
         let saved = Saved {
             computer: name,
             file,

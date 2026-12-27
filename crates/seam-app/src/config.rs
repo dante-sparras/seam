@@ -1,10 +1,11 @@
 use std::{fs, io, path::PathBuf, time::Duration};
 
-use seam_core::USUAL_IDLE_TIME;
+use seam_core::{InvalidKeys, Key, KeyCombination, USUAL_IDLE_TIME};
 use serde::Deserialize;
 
 const FILE: &str = "config.toml";
 const LONGEST_IDLE_SECONDS: u64 = 3600;
+pub const USUAL_STOP_HOTKEY: &str = "ctrl+alt+shift+escape";
 
 #[derive(Clone)]
 pub struct ConfigFile(PathBuf);
@@ -22,6 +23,12 @@ struct Config {
 #[serde(deny_unknown_fields)]
 struct Agents {
     idle_seconds: Option<u64>,
+    stop_hotkey: Option<String>,
+}
+
+pub struct Choices {
+    pub idle_time: Duration,
+    pub stop_hotkey: KeyCombination,
 }
 
 impl ConfigFile {
@@ -29,20 +36,54 @@ impl ConfigFile {
         Self(folder.join(FILE))
     }
 
-    pub fn idle_time(&self) -> Result<Duration, String> {
+    pub fn read(&self) -> Result<Choices, String> {
         let wrong = |problem: String| format!("{} is wrong: {problem}", self.0.display());
         let config: Config = match fs::read_to_string(&self.0) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Config::default(),
             Err(error) => return Err(wrong(error.to_string())),
             Ok(text) => toml::from_str(&text).map_err(|error| wrong(error.message().to_owned()))?,
         };
-        match config.agents.idle_seconds {
-            None => Ok(USUAL_IDLE_TIME),
-            Some(seconds @ 1..=LONGEST_IDLE_SECONDS) => Ok(Duration::from_secs(seconds)),
-            Some(seconds) => Err(wrong(format!(
-                "idle_seconds is {seconds}, not 1 to {LONGEST_IDLE_SECONDS}"
-            ))),
+        let idle_time = match config.agents.idle_seconds {
+            None => USUAL_IDLE_TIME,
+            Some(seconds @ 1..=LONGEST_IDLE_SECONDS) => Duration::from_secs(seconds),
+            Some(seconds) => {
+                return Err(wrong(format!(
+                    "idle_seconds is {seconds}, not 1 to {LONGEST_IDLE_SECONDS}"
+                )));
+            }
+        };
+        let written = config.agents.stop_hotkey;
+        let stop_hotkey: KeyCombination =
+            written
+                .as_deref()
+                .unwrap_or(USUAL_STOP_HOTKEY)
+                .parse()
+                .map_err(|error: InvalidKeys| wrong(format!("stop_hotkey: {error}")))?;
+        let is_hard_to_press_by_accident = stop_hotkey.modifiers.len() >= 2;
+        if !is_hard_to_press_by_accident {
+            return Err(wrong(
+                "stop_hotkey needs at least two of ctrl, alt, shift and win".to_owned(),
+            ));
         }
+        let is_on_every_keyboard = match stop_hotkey.key {
+            Key::Character(character) => character.is_ascii_alphabetic(),
+            Key::Win => false,
+            _ => true,
+        };
+        if !is_on_every_keyboard {
+            return Err(wrong(
+                "stop_hotkey needs a letter or a named key, such as escape or f9, after ctrl, alt, shift or win"
+                    .to_owned(),
+            ));
+        }
+        Ok(Choices {
+            idle_time,
+            stop_hotkey,
+        })
+    }
+
+    pub fn idle_time(&self) -> Result<Duration, String> {
+        self.read().map(|choices| choices.idle_time)
     }
 }
 
@@ -76,6 +117,10 @@ mod tests {
             "[agents]\nidle_seconds = 0",
             "[agents]\nidle_secs = 5",
             "[agents\n",
+            "[agents]\nstop_hotkey = \"escape\"",
+            "[agents]\nstop_hotkey = \"ctrl+alt+nothing\"",
+            "[agents]\nstop_hotkey = \"ctrl+alt+/\"",
+            "[agents]\nstop_hotkey = \"ctrl+alt+7\"",
         ] {
             let problem = idle_time(text).unwrap_err();
             assert!(problem.contains("config.toml is wrong"), "{problem}");

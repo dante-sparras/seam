@@ -52,7 +52,7 @@ impl ThisComputer for Slow {
         Box::pin(async { Err(Obstacle::failed("not here")) })
     }
 
-    fn take_screenshot(&self, _: Option<u32>) -> Answering {
+    fn take_screenshot(&self, _: Agent, _: Option<u32>) -> Answering {
         let Self { working, most } = self.clone();
         Box::pin(async move {
             most.fetch_max(working.fetch_add(1, Ordering::SeqCst) + 1, Ordering::SeqCst);
@@ -232,7 +232,10 @@ async fn a_paired_computer_cannot_pile_up_links_or_work() {
             if let Ok(Ok((mut sender, receiver))) =
                 tokio::time::timeout(A_MOMENT, link.connection.open_bi()).await
             {
-                let request = RemoteRequest::Screenshot { monitor: None };
+                let request = RemoteRequest::Screenshot {
+                    agent: "hostile".parse().unwrap(),
+                    monitor: None,
+                };
                 let _ = send(&mut sender, &request).await;
                 std::mem::forget((sender, receiver));
             }

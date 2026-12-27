@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{future::ready, sync::Arc, time::Duration};
 
 use seam_control::BackgroundControl;
 use seam_core::{
@@ -9,7 +9,7 @@ use seam_input::{PersonWatch, RealInput, Rules, Trouble, WindowsHands};
 use seam_net::{Answering, RemoteAnswer, RemoteReply, ThisComputer};
 use seam_screen::{Picture, take_picture};
 
-use crate::config::ConfigFile;
+use crate::{config::ConfigFile, log::Action, oversight::Oversight};
 
 pub struct SignedInComputer {
     pub permissions: Arc<PermissionStore>,
@@ -74,7 +74,7 @@ impl ThisComputer for SignedInComputer {
         })
     }
 
-    fn take_screenshot(&self, monitor: Option<u32>) -> Answering {
+    fn take_screenshot(&self, _: Agent, monitor: Option<u32>) -> Answering {
         Box::pin(async move {
             let taking = tokio::task::spawn_blocking(move || take_picture(monitor));
             let picture = taking.await.map_err(Obstacle::failed)?;
@@ -90,5 +90,52 @@ fn describe(picture: Picture) -> RemoteAnswer {
             monitors: picture.monitors,
         }),
         payload: picture.png,
+    }
+}
+
+pub struct Overseen {
+    pub computer: SignedInComputer,
+    pub oversight: Arc<Oversight>,
+}
+
+impl ThisComputer for Overseen {
+    fn permissions_of(&self, other: ComputerId) -> Permissions {
+        self.computer.permissions_of(other)
+    }
+
+    fn presence(&self) -> Presence {
+        self.computer.presence()
+    }
+
+    fn take_screenshot(&self, agent: Agent, monitor: Option<u32>) -> Answering {
+        let work = self.computer.take_screenshot(agent.clone(), monitor);
+        self.oversight
+            .oversee(agent, Action::screenshot(monitor), work)
+    }
+
+    fn look(&self, agent: Agent, look: Look) -> Answering {
+        let action = Action::from(&look);
+        let work = self.computer.look(agent.clone(), look);
+        self.oversight.oversee(agent, action, work)
+    }
+
+    fn act(&self, agent: Agent, act: Act) -> Answering {
+        let action = Action::from(&act);
+        let work = self.computer.act(agent.clone(), act);
+        self.oversight.oversee(agent, action, work)
+    }
+
+    fn use_real_input(&self, agent: Agent, act: RealAct, wait: Duration) -> Answering {
+        let action = Action::from(&act);
+        let presses_the_stop_hotkey =
+            matches!(&act, RealAct::Press { keys } if self.oversight.is_stop_hotkey(keys));
+        let work = if presses_the_stop_hotkey {
+            Box::pin(ready(Err(Obstacle::failed(
+                "only the person may press the stop hotkey",
+            ))))
+        } else {
+            self.computer.use_real_input(agent.clone(), act, wait)
+        };
+        self.oversight.oversee(agent, action, work)
     }
 }

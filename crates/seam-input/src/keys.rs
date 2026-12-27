@@ -49,6 +49,20 @@ pub fn in_order_of_pressing(keys: &KeyCombination) -> Result<Vec<VIRTUAL_KEY>, S
     Ok(modifiers.chain([key]).collect())
 }
 
+pub fn virtual_key_of(keys: &KeyCombination) -> Result<u16, String> {
+    let keys = in_order_of_pressing(keys)?;
+    keys.last()
+        .map(|key| key.0)
+        .ok_or_else(|| "there is no key in it".to_owned())
+}
+
+pub fn are_the_same_keys(one: &KeyCombination, other: &KeyCombination) -> bool {
+    match (in_order_of_pressing(one), in_order_of_pressing(other)) {
+        (Ok(one), Ok(other)) => one == other,
+        _ => false,
+    }
+}
+
 pub fn is_extended(key: VIRTUAL_KEY) -> bool {
     [
         VK_INSERT, VK_DELETE, VK_HOME, VK_END, VK_PRIOR, VK_NEXT, VK_UP, VK_DOWN, VK_LEFT,
@@ -101,5 +115,15 @@ mod tests {
         assert_eq!(pressed("S"), [VIRTUAL_KEY(b'S'.into())]);
         assert_eq!(pressed("alt+f4"), [VK_MENU, VIRTUAL_KEY(VK_F1.0 + 3)]);
         assert_eq!(pressed("win"), [VK_LWIN]);
+    }
+
+    #[test]
+    fn the_same_keys_can_be_written_in_several_ways() {
+        let same = |one: &str, other: &str| {
+            are_the_same_keys(&one.parse().unwrap(), &other.parse().unwrap())
+        };
+        assert!(same("ctrl+alt+shift+escape", "Shift+Control+Alt+Esc"));
+        assert!(same("ctrl+alt+S", "alt+ctrl+s"));
+        assert!(!same("ctrl+alt+shift+escape", "ctrl+alt+escape"));
     }
 }
