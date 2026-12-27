@@ -49,6 +49,13 @@ pub fn in_order_of_pressing(keys: &KeyCombination) -> Result<Vec<VIRTUAL_KEY>, S
     Ok(modifiers.chain([key]).collect())
 }
 
+pub fn virtual_key_of(keys: &KeyCombination) -> Result<u16, String> {
+    let keys = in_order_of_pressing(keys)?;
+    keys.last()
+        .map(|key| key.0)
+        .ok_or_else(|| "there is no key in it".to_owned())
+}
+
 pub fn is_extended(key: VIRTUAL_KEY) -> bool {
     [
         VK_INSERT, VK_DELETE, VK_HOME, VK_END, VK_PRIOR, VK_NEXT, VK_UP, VK_DOWN, VK_LEFT,

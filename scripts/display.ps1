@@ -116,6 +116,32 @@ namespace Seam
             return held;
         }
 
+        [DllImport("user32", CharSet = CharSet.Unicode)] static extern IntPtr FindWindowW(string type, string title);
+        [DllImport("user32")] static extern bool IsWindowVisible(IntPtr window);
+
+        public static bool ShowsSign(string text)
+        {
+            return IsWindowVisible(FindWindowW("SeamSign", text));
+        }
+
+        public static string MiddleOfSign(string text)
+        {
+            return CenterOf(FindWindowW("SeamSign", text));
+        }
+
+        public static bool SignIsHit(string text)
+        {
+            var sign = FindWindowW("SeamSign", text);
+            var middle = CenterOf(sign).Split(',');
+            return Hits(sign, int.Parse(middle[0]), int.Parse(middle[1]));
+        }
+
+        public static void PressTogether(params byte[] keys)
+        {
+            foreach (var key in keys) { keybd_event(key, 0, 0, IntPtr.Zero); }
+            for (int i = keys.Length - 1; i >= 0; i--) { keybd_event(keys[i], 0, 2, IntPtr.Zero); }
+        }
+
         public static void TouchMouse(uint mark)
         {
             const uint Move = 1;

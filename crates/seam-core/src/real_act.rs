@@ -92,6 +92,12 @@ pub enum InvalidKeys {
     SecureAttention,
 }
 
+impl fmt::Display for KeyCombination {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&self.written)
+    }
+}
+
 impl FromStr for KeyCombination {
     type Err = InvalidKeys;
 

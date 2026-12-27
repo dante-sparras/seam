@@ -661,7 +661,9 @@ impl Shared {
                 let presence = self.this_computer.presence();
                 return (Outcome::Reply(RemoteReply::Presence(presence)), Vec::new());
             }
-            RemoteRequest::Screenshot { monitor } => self.this_computer.take_screenshot(monitor),
+            RemoteRequest::Screenshot { agent, monitor } => self
+                .this_computer
+                .take_screenshot(agent_named(agent), monitor),
             RemoteRequest::Look { agent, look } => {
                 self.this_computer.look(agent_named(agent), look)
             }

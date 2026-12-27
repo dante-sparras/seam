@@ -2,7 +2,7 @@
 
 Seam replaces Synergy for daily use on Windows 11, and lets agents see and control the same computers. The [glossary](GLOSSARY.md) defines the terms.
 
-So far `seam status`, pairing, the connection between paired computers, permissions, screenshots, background control, real input and the list of computers are built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
+So far `seam status`, pairing, the connection between paired computers, permissions, screenshots, background control, real input, the list of computers, and the sign, stop hotkey and log are built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
 
 ## Scope
 
@@ -56,8 +56,8 @@ The CLI is the main interface, with JSON output on every command. An MCP server 
 - A refusal says which permission is missing, on which computer, and what to run there.
 - Once allowed, an agent is not asked again for each action.
 - Any program running as the signed-in user on an allowed computer can act as an agent ([0006](adr/0006-each-computer-grants-permissions-and-agent-names-prove-nothing.md)).
-- A visible sign shows while an agent is in control. The stop hotkey ends it at once.
-- A log records each action with its agent, computer and time. It never records typed text.
+- A visible sign shows while an agent is in control. The stop hotkey, Ctrl+Alt+Shift+Esc until the person changes it, ends all agents at once. They can neither look nor act until the person presses it again.
+- A log records each action with its agent, computer and time. It never records typed text, and agents can do nothing when it cannot be written.
 
 ## Pairing and network
 
@@ -99,6 +99,5 @@ v1 is done when both are true:
 
 ## Open questions
 
-- Which keys are the default stop hotkey? Settle before the stop hotkey is built.
 - What answers other computers while nobody is signed in? The connection lives in the app, which runs only while the person is signed in. Settle in milestone 2.
 - How does background control reach windows run as administrator? cua-driver cannot when it runs as a normal user. Settle in milestone 2.

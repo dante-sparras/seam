@@ -4,7 +4,7 @@ use seam_core::{
     RealAct, Screenshot, Seen,
 };
 use seam_ipc::{
-    Answer, App, AppReply, AppRequest, Computer, Endpoint, Pairing, Whereabouts, ask,
+    Answer, App, AppReply, AppRequest, Computer, Endpoint, Pairing, ThisComputer, Whereabouts, ask,
     current_account,
 };
 
@@ -26,7 +26,7 @@ impl RunningApp {
 
     pub async fn this_computer(&self) -> anyhow::Result<(ComputerName, ComputerId)> {
         match self.ask(&AppRequest::ThisComputer).await? {
-            AppReply::ThisComputer { name, id, .. } => Ok((name, id)),
+            AppReply::ThisComputer(ThisComputer { name, id, .. }) => Ok((name, id)),
             other => bail!("the app gave an unexpected answer: {other:?}"),
         }
     }
@@ -72,9 +72,14 @@ impl RunningApp {
     pub async fn screenshot(
         &self,
         computer: ComputerId,
+        agent: AgentName,
         monitor: Option<u32>,
     ) -> anyhow::Result<Result<(Screenshot, Vec<u8>), Obstacle>> {
-        let request = AppRequest::Screenshot { computer, monitor };
+        let request = AppRequest::Screenshot {
+            computer,
+            agent,
+            monitor,
+        };
         let Answer { reply, payload, .. } = ask(&self.0, &request).await.context(UNREACHABLE)?;
         match reply {
             AppReply::Screenshot(result) => Ok(result.map(|screenshot| (screenshot, payload))),

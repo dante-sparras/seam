@@ -2,6 +2,7 @@ mod app;
 mod computers;
 mod control;
 mod elevation;
+mod log;
 mod obstacle;
 mod pair;
 mod permissions;
@@ -89,6 +90,8 @@ enum Command {
                       idle, and stops as soon as they touch anything."
     )]
     Real(real::Real),
+    #[command(about = "Show what agents did on this computer")]
+    Log(log::Wanted),
     #[command(
         about = "Pair with another computer",
         long_about = "Pair with another computer. Run it without a name on one computer, and with \
@@ -115,13 +118,14 @@ async fn main() -> anyhow::Result<ExitCode> {
             permissions::change(&instance, Change::Allow, &subject).await?;
         }
         Command::Deny(subject) => permissions::change(&instance, Change::Deny, &subject).await?,
-        Command::Screenshot(wanted) => screenshot::save(&instance, &wanted).await?,
+        Command::Screenshot(wanted) => screenshot::save(&instance, wanted).await?,
         Command::Windows(request) => control::windows(&instance, request).await?,
         Command::Elements(wanted) => control::elements(&instance, wanted).await?,
         Command::Click(click) => control::click(&instance, click).await?,
         Command::Type(wanted) => control::type_text(&instance, wanted).await?,
         Command::Press(press) => control::press(&instance, press).await?,
         Command::Scroll(scroll) => control::scroll(&instance, scroll).await?,
+        Command::Log(wanted) => log::show(&instance, &wanted)?,
         Command::Real(real) => real::perform(&instance, real).await?,
         Command::Check {
             computer,

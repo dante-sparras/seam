@@ -69,6 +69,7 @@ pub enum AppRequest {
     },
     Screenshot {
         computer: ComputerId,
+        agent: AgentName,
         monitor: Option<u32>,
     },
     Look {
@@ -93,11 +94,7 @@ pub enum AppRequest {
 #[serde(rename_all = "snake_case")]
 pub enum AppReply {
     Status(Status),
-    ThisComputer {
-        name: ComputerName,
-        id: ComputerId,
-        config_problem: Option<String>,
-    },
+    ThisComputer(ThisComputer),
     Computers(Vec<Computer>),
     Whereabouts(Whereabouts),
     Pairing(Pairing),
@@ -125,6 +122,18 @@ pub struct Computer {
     pub name: ComputerName,
     pub connected: bool,
     pub may: Permissions,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ThisComputer {
+    pub name: ComputerName,
+    pub id: ComputerId,
+    pub agents_are_stopped: bool,
+    pub stop_hotkey: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stop_hotkey_problem: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub config_problem: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

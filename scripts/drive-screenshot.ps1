@@ -11,6 +11,8 @@ Set-StrictMode -Version Latest
 $desktop = "drive-$PID-desktop"
 $laptop = "drive-$PID-laptop"
 $copies = @($desktop, $laptop)
+$agentBefore = $env:SEAM_AGENT
+$env:SEAM_AGENT = 'Claude'
 $laptopPort = Get-FreePort
 $folder = Join-Path ([IO.Path]::GetTempPath()) "seam-drive-$PID"
 $picture = Join-Path $folder 'laptop.png'
@@ -77,6 +79,7 @@ try {
     else { Write-Output 'skip  taking a picture, because allowing it needs an administrator' }
 }
 finally {
+    $env:SEAM_AGENT = $agentBefore
     Stop-Started
     Remove-AppData $copies
     if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }

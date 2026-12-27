@@ -18,6 +18,7 @@ crates/
 ├── seam-net/       # how computers talk: identity, pairing, discovery, encrypted links
 ├── seam-screen/    # monitors and pictures of them
 ├── seam-control/   # background control through cua-driver
+├── seam-sign/      # the sign on the screen and the stop hotkey
 ├── seam-input/     # the person's input told from an agent's, and real input for agents
 ├── seam-cli/       # seam.exe, what people and agents run
 ├── seam-app/       # runs as the signed-in person
@@ -27,6 +28,7 @@ crates/
 - Every program takes `--instance <name>`, so test copies stay apart from the person's own Seam. Always pass your own name when you start one, and start `seam-app` with `--listen 127.0.0.1:0`. Any other address announces it on the network and makes Windows ask about the firewall.
 - Run the service with `seam-service console`. `seam-service install` adds a real SYSTEM service, so run it only in CI or a virtual machine.
 - cua-driver runs only through `crates/seam-control`, which decides what agents can reach. Its other tools can end programs and read the clipboard, so add a typed command for each new thing agents may do.
+- Everything an agent does goes through `Oversight::oversee` in `crates/seam-app`, which shows, stops and logs it. Describe a new action in `log.rs` without anything the agent typed.
 - Real input goes through `RealInput::perform`, which waits for the person and stops for them. Send each click or key combination as one unit, so that nothing can stay held down.
 - Input that Seam itself sends for an agent carries `MARK_OF_AN_AGENT` from `crates/seam-input`, and work that cua-driver does runs inside `PersonWatch::an_agent_acts`. Without these, the agent would look like the person.
 - Unsafe code is denied by default. Keep it in small modules that wrap Win32, such as `crates/seam-ipc/src/win32.rs`.

@@ -15,9 +15,11 @@ seam-core = { path = "crates/seam-core" }
 seam-input = { path = "crates/seam-input" }
 seam-ipc = { path = "crates/seam-ipc" }
 seam-net = { path = "crates/seam-net" }
+seam-sign = { path = "crates/seam-sign" }
 seam-screen = { path = "crates/seam-screen" }
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive", "env"] }
+jiff = { version = "1.1.1", features = ["serde"] }
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = "1.0.157"
 thiserror = "2.0.24"

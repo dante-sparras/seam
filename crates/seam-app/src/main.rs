@@ -1,19 +1,21 @@
 mod config;
+mod log;
+mod oversight;
 mod this_computer;
 
-use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
+use std::{net::SocketAddr, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use clap::Parser;
 use seam_control::{BackgroundControl, CuaSettings};
 use seam_core::{
     ComputerId, ComputerName, Effect, Instance, Obstacle, PermissionStore, Presence,
-    USUAL_IDLE_TIME,
+    USUAL_IDLE_TIME, data_folder,
 };
 use seam_input::{PersonWatch, RealInput, WindowsHands};
 use seam_ipc::{
-    Answered, AppReply, AppRequest, Computer, Endpoint, Listener, Pairing, Status, Whereabouts,
-    current_account,
+    Answered, AppReply, AppRequest, Computer, Endpoint, Listener, Pairing, Status, ThisComputer,
+    Whereabouts, current_account,
 };
 use seam_net::{
     DEFAULT_PORT, Network, PairedComputer, PairingState, RemoteAnswer, RemoteReply, RemoteRequest,
@@ -21,9 +23,11 @@ use seam_net::{
 };
 
 use config::ConfigFile;
-use this_computer::SignedInComputer;
-use tokio::task::JoinSet;
+use oversight::Oversight;
+use this_computer::{Overseen, SignedInComputer};
+use tokio::{task::JoinSet, time::sleep};
 
+const PAUSE_BETWEEN_READS_OF_THE_CONFIG: Duration = Duration::from_secs(2);
 const PATIENCE_WITH_CUA_DRIVER: Duration = Duration::from_secs(12);
 
 #[derive(Parser)]
@@ -61,53 +65,69 @@ async fn main() -> anyhow::Result<()> {
     let listener =
         Listener::bind(&endpoint).with_context(|| format!("cannot start instance {instance}"))?;
     let person = PersonWatch::start()?;
-    let config = ConfigFile::in_folder(&data_folder(&instance)?);
+    let folder = data_folder(&instance)?;
+    let config = ConfigFile::in_folder(&folder);
+    let oversight = Oversight::start(&folder)?;
+    tokio::spawn(follow_hotkey(config.clone(), Arc::clone(&oversight)));
     let network = Arc::new(Network::start(Settings {
-        folder: data_folder(&instance)?,
+        folder: folder.clone(),
         name,
         listen,
-        this_computer: Box::new(SignedInComputer {
-            permissions: Arc::new(PermissionStore::of(&instance)),
-            background: Arc::new(BackgroundControl::new(CuaSettings {
-                folder: std::env::current_exe()?.with_file_name("cua-driver"),
-                home: data_folder(&instance)?,
-                patience: PATIENCE_WITH_CUA_DRIVER,
-            })),
-            person: person.clone(),
-            config: config.clone(),
-            real_input: Arc::new(RealInput::new(WindowsHands, person.clone())),
+        this_computer: Box::new(Overseen {
+            oversight: Arc::clone(&oversight),
+            computer: SignedInComputer {
+                permissions: Arc::new(PermissionStore::of(&instance)),
+                background: Arc::new(BackgroundControl::new(CuaSettings {
+                    folder: std::env::current_exe()?.with_file_name("cua-driver"),
+                    home: folder.clone(),
+                    patience: PATIENCE_WITH_CUA_DRIVER,
+                })),
+                person: person.clone(),
+                config: config.clone(),
+                real_input: Arc::new(RealInput::new(WindowsHands, person.clone())),
+            },
         }),
     })?);
     listener
         .serve(move |request| {
             let network = Arc::clone(&network);
             let (person, config) = (person.clone(), config.clone());
-            async move { answer(&network, &person, &config, request).await }
+            let oversight = Arc::clone(&oversight);
+            async move { answer(&network, &person, &config, &oversight, request).await }
         })
         .await?;
     Ok(())
 }
 
-fn data_folder(instance: &Instance) -> anyhow::Result<PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA").context("LOCALAPPDATA is not set")?;
-    Ok(PathBuf::from(local).join("Seam").join(instance.to_string()))
+async fn follow_hotkey(config: ConfigFile, oversight: Arc<Oversight>) {
+    loop {
+        if let Ok(choices) = config.read() {
+            oversight.use_hotkey(&choices.stop_hotkey);
+        }
+        sleep(PAUSE_BETWEEN_READS_OF_THE_CONFIG).await;
+    }
 }
 
 async fn answer(
     network: &Arc<Network>,
     person: &PersonWatch,
     config: &ConfigFile,
+    oversight: &Oversight,
     request: AppRequest,
 ) -> Answered<AppReply> {
     let reply = match request {
         AppRequest::Status => AppReply::Status(Status::of_this_process(env!("CARGO_PKG_VERSION"))),
         AppRequest::ThisComputer => {
             let (name, id) = network.this_computer();
-            AppReply::ThisComputer {
+            let hotkey = oversight.hotkey();
+            AppReply::ThisComputer(ThisComputer {
                 name: name.clone(),
                 id,
+                agents_are_stopped: oversight.are_stopped(),
+                stop_hotkey: hotkey.written,
+                stop_hotkey_problem: hotkey.problem,
                 config_problem: config.idle_time().err(),
-            }
+            })
         }
         AppRequest::Whereabouts => {
             let elsewhere = presence_elsewhere(network).await;
@@ -125,8 +145,12 @@ async fn answer(
             let request = RemoteRequest::Check { permission };
             AppReply::Check(network.ask(computer, &request).await.map(|_| ()))
         }
-        AppRequest::Screenshot { computer, monitor } => {
-            let request = RemoteRequest::Screenshot { monitor };
+        AppRequest::Screenshot {
+            computer,
+            agent,
+            monitor,
+        } => {
+            let request = RemoteRequest::Screenshot { agent, monitor };
             match network.ask(computer, &request).await {
                 Ok(RemoteAnswer {
                     reply: RemoteReply::Screenshot(screenshot),

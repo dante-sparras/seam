@@ -18,6 +18,7 @@ pub enum RemoteRequest {
     },
     Presence,
     Screenshot {
+        agent: AgentName,
         monitor: Option<u32>,
     },
     Look {
@@ -96,7 +97,7 @@ pub type Answering = Pin<Box<dyn Future<Output = Result<RemoteAnswer, Obstacle>>
 pub trait ThisComputer: Send + Sync + 'static {
     fn permissions_of(&self, other: ComputerId) -> Permissions;
     fn presence(&self) -> Presence;
-    fn take_screenshot(&self, monitor: Option<u32>) -> Answering;
+    fn take_screenshot(&self, agent: Agent, monitor: Option<u32>) -> Answering;
     fn look(&self, agent: Agent, look: Look) -> Answering;
     fn act(&self, agent: Agent, act: Act) -> Answering;
     fn use_real_input(&self, agent: Agent, act: RealAct, wait: Duration) -> Answering;

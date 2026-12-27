@@ -66,7 +66,7 @@ impl ThisComputer for Pretend {
         })
     }
 
-    fn take_screenshot(&self, monitor: Option<u32>) -> Answering {
+    fn take_screenshot(&self, _: Agent, monitor: Option<u32>) -> Answering {
         Box::pin(async move {
             match monitor {
                 None => Ok(picture()),
@@ -541,7 +541,10 @@ async fn a_large_picture_arrives_whole_only_when_seeing_is_allowed() {
     pair(&desktop, &laptop).await;
     let laptop_id = laptop.network.this_computer().1;
     let look = async |monitor| {
-        let request = RemoteRequest::Screenshot { monitor };
+        let request = RemoteRequest::Screenshot {
+            agent: "claude".parse().unwrap(),
+            monitor,
+        };
         desktop.network.ask(laptop_id, &request).await
     };
 
@@ -571,7 +574,10 @@ async fn nothing_is_cut_off_while_two_new_links_become_one() {
             laptop.allowed.lock().unwrap().insert(Permission::See);
             pair(&desktop, &laptop).await;
             let laptop_id = laptop.network.this_computer().1;
-            let request = RemoteRequest::Screenshot { monitor: None };
+            let request = RemoteRequest::Screenshot {
+                agent: "claude".parse().unwrap(),
+                monitor: None,
+            };
             for _ in 0..3 {
                 let answer = desktop.network.ask(laptop_id, &request).await;
                 assert_eq!(answer.map(|answer| answer.payload.len()), Ok(12_000_000));
