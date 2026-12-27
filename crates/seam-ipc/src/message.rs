@@ -129,7 +129,7 @@ pub struct ThisComputer {
     pub name: ComputerName,
     pub id: ComputerId,
     pub agents_are_stopped: bool,
-    pub stop_hotkey: String,
+    pub stop_hotkey: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_hotkey_problem: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]

@@ -1,6 +1,6 @@
 use std::{fs, io, path::PathBuf, time::Duration};
 
-use seam_core::{InvalidKeys, KeyCombination, USUAL_IDLE_TIME};
+use seam_core::{InvalidKeys, Key, KeyCombination, USUAL_IDLE_TIME};
 use serde::Deserialize;
 
 const FILE: &str = "config.toml";
@@ -65,6 +65,17 @@ impl ConfigFile {
                 "stop_hotkey needs at least two of ctrl, alt, shift and win".to_owned(),
             ));
         }
+        let is_on_every_keyboard = match stop_hotkey.key {
+            Key::Character(character) => character.is_ascii_alphabetic(),
+            Key::Win => false,
+            _ => true,
+        };
+        if !is_on_every_keyboard {
+            return Err(wrong(
+                "stop_hotkey needs a letter or a named key, such as escape or f9, after ctrl, alt, shift or win"
+                    .to_owned(),
+            ));
+        }
         Ok(Choices {
             idle_time,
             stop_hotkey,
@@ -108,6 +119,8 @@ mod tests {
             "[agents\n",
             "[agents]\nstop_hotkey = \"escape\"",
             "[agents]\nstop_hotkey = \"ctrl+alt+nothing\"",
+            "[agents]\nstop_hotkey = \"ctrl+alt+/\"",
+            "[agents]\nstop_hotkey = \"ctrl+alt+7\"",
         ] {
             let problem = idle_time(text).unwrap_err();
             assert!(problem.contains("config.toml is wrong"), "{problem}");

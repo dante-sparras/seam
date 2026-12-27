@@ -56,7 +56,7 @@ The CLI is the main interface, with JSON output on every command. An MCP server 
 - A refusal says which permission is missing, on which computer, and what to run there.
 - Once allowed, an agent is not asked again for each action.
 - Any program running as the signed-in user on an allowed computer can act as an agent ([0006](adr/0006-each-computer-grants-permissions-and-agent-names-prove-nothing.md)).
-- A visible sign shows while an agent is in control. The stop hotkey, Ctrl+Alt+Shift+Esc until the person changes it, ends all agents at once. They can neither look nor act until the person presses it again.
+- A visible sign shows while an agent is in control. The stop hotkey, Ctrl+Alt+Shift+Esc until the person changes it, ends all agents at once. They can neither look nor act until the person presses it again. Computers that may see this one still learn whether the person is active.
 - A log records each action with its agent, computer and time. It never records typed text, and agents can do nothing when it cannot be written.
 
 ## Pairing and network

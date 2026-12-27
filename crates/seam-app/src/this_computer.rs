@@ -1,4 +1,4 @@
-use std::{sync::Arc, time::Duration};
+use std::{future::ready, sync::Arc, time::Duration};
 
 use seam_control::BackgroundControl;
 use seam_core::{
@@ -127,7 +127,15 @@ impl ThisComputer for Overseen {
 
     fn use_real_input(&self, agent: Agent, act: RealAct, wait: Duration) -> Answering {
         let action = Action::from(&act);
-        let work = self.computer.use_real_input(agent.clone(), act, wait);
+        let presses_the_stop_hotkey =
+            matches!(&act, RealAct::Press { keys } if self.oversight.is_stop_hotkey(keys));
+        let work = if presses_the_stop_hotkey {
+            Box::pin(ready(Err(Obstacle::failed(
+                "only the person may press the stop hotkey",
+            ))))
+        } else {
+            self.computer.use_real_input(agent.clone(), act, wait)
+        };
         self.oversight.oversee(agent, action, work)
     }
 }

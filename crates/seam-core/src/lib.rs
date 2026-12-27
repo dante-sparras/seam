@@ -15,7 +15,7 @@ pub use control::{
     Act, Agent, AgentName, Direction, Effect, ElementId, Field, InvalidAgentName, InvalidElement,
     Look, MouseButton, Seen, Spot, Window, WindowId,
 };
-pub use data_folder::{AGENT_LOG, data_folder};
+pub use data_folder::{AGENT_LOG, OLDER_AGENT_LOG, data_folder};
 pub use durable::replace_file;
 pub use instance::{Instance, InvalidInstance};
 pub use monitor::{Monitor, Screenshot};

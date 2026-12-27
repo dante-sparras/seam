@@ -9,11 +9,11 @@ A person or an agent saves a picture of a paired computer's screen, and can use 
 
 - `seam screenshot --on <computer>` saves the primary monitor as a PNG in the current folder, and says which monitor it is and its size. `--to <file>` saves it elsewhere, and replaces a file that is there.
 - `--monitor <number>` picks another monitor. The answer to `--json` lists them all, with their size and place.
-- It needs the `see` permission on the other computer.
+- It needs the `see` permission on the other computer, and the agent's name from `--agent` or `SEAM_AGENT`, which the other computer logs.
 
 ## How to get to it (user POV)
 
-Pair two computers and allow `see` on the one to look at. On the other, run `seam screenshot --on <the first>`.
+Pair two computers and allow `see` on the one to look at. On the other, run `seam screenshot --on <the first> --agent <your name>`.
 
 ## Driving it with PowerShell
 

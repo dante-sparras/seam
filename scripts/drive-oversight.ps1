@@ -56,7 +56,7 @@ try {
         [Seam.Display]::Focus([IntPtr] (Read-Report $report).handle)
         $before = [Seam.Display]::PointerAndFocus()
 
-        $sign = "Claude on $desktop is using this computer. ctrl+alt+shift+escape stops"
+        $sign = "ctrl+alt+shift+escape stops agents. `"Claude`" on `"$desktop`" is using this computer"
         Assert-Equal $false ([Seam.Display]::ShowsSign($sign)) 'sign before an agent acts'
         & $seam click @onLaptop --element (Get-SaveButton)
         Assert-Equal $true ([Seam.Display]::ShowsSign($sign)) 'sign while an agent acts'
@@ -69,6 +69,9 @@ try {
 
         $secret | & $seam real type --wait 10 @onLaptop
         Assert-Equal 0 $LASTEXITCODE 'exit code of typing something secret'
+
+        $refused = (& $seam real press 'shift+ctrl+alt+esc' @onLaptop 2>&1) -join ' '
+        Assert-Equal $true ($refused -match 'only the person may press the stop hotkey') 'agent refused the stop hotkey'
 
         [Seam.Display]::TouchMouse(0)
         $start = [Diagnostics.ProcessStartInfo]::new($seam)
@@ -83,6 +86,8 @@ try {
         Assert-Equal $true ([Seam.Display]::ShowsSign('Agents are stopped. ctrl+alt+shift+escape lets them back')) 'sign saying that agents are stopped'
 
         $clicks = (Read-Report $report).clicks
+        $null = & $seam click @onLaptop --at '100,100' 2>&1
+        Assert-Equal $true ([Seam.Display]::ShowsSign('Agents are stopped. ctrl+alt+shift+escape lets them back')) 'sign still saying so after an agent tried'
         foreach ($command in @(@('windows'), @('screenshot', '--to', (Join-Path $folder 'no.png')), @('click', '--at', '100,100'), @('real', 'press', 'f24'))) {
             $refused = (& $seam @command @onLaptop 2>&1) -join ' '
             Assert-Equal $true ($refused -match 'has stopped all agents') "'$($command -join ' ')' refused after the hotkey"
@@ -105,7 +110,8 @@ try {
         Assert-Equal $false (($log -join "`n") -match 'horse') 'secret text in the log'
         $lines = $log | ConvertFrom-Json
         Assert-Equal $true (@($lines | Where-Object { $_.action -eq 'really type' -and $_.result -eq 'sent' }).Count -eq 1) 'typing being logged'
-        Assert-Equal $true (@($lines | Where-Object result -EQ 'stopped by the person').Count -ge 5) 'stopped actions being logged'
+        Assert-Equal $true (@($lines | Where-Object result -EQ 'stopped by the person').Count -eq 3) 'the stopped action and one refusal per start being logged'
+        Assert-Equal 0 @($lines | Where-Object result -EQ 'started').Count 'actions without an end in the log'
         Assert-Equal "Claude $desktop" "$($lines[0].agent) $($lines[0].computer)" 'agent and computer in the log'
         Assert-Equal $true ((& $seam log --last 1 --instance $laptop) -match "^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d  Claude on ${desktop}: click, element s") 'line for a person'
     }

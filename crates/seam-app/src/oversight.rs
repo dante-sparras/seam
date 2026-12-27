@@ -1,20 +1,26 @@
 use std::{
+    collections::HashSet,
     fs, io,
     path::{Path, PathBuf},
-    sync::{Arc, Mutex, MutexGuard, PoisonError, Weak},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError, Weak,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
-use seam_core::{Agent, KeyCombination, Obstacle};
+use seam_core::{Agent, ComputerId, KeyCombination, Obstacle};
+use seam_input::are_the_same_keys;
 use seam_net::Answering;
 use seam_sign::Sign;
 use tokio::{sync::watch, time::sleep};
 
-use crate::log::{Action, ActionLog, GIVEN_UP, in_a_word};
+use crate::log::{Action, ActionLog, GIVEN_UP, STARTED, in_a_word};
 
 const MARKER: &str = "agents-are-stopped";
 const TIME_TO_LINGER: Duration = Duration::from_secs(3);
 const TIME_TO_READ: Duration = Duration::from_secs(5);
+const LONGEST_NAME_ON_THE_SIGN: usize = 24;
 
 pub struct Oversight {
     stopped: watch::Sender<bool>,
@@ -23,11 +29,13 @@ pub struct Oversight {
     sign: Sign,
     at_work: Mutex<Vec<Agent>>,
     hotkey: Mutex<Hotkey>,
+    presses: AtomicU64,
+    told_to_wait: Mutex<HashSet<ComputerId>>,
 }
 
 #[derive(Clone, Default)]
 pub struct Hotkey {
-    pub written: String,
+    pub working: Option<KeyCombination>,
     pub problem: Option<String>,
 }
 
@@ -38,6 +46,7 @@ struct AtWork {
 
 struct Entry {
     oversight: Arc<Oversight>,
+    id: u64,
     agent: Agent,
     action: Action,
     result: &'static str,
@@ -48,7 +57,7 @@ impl Drop for Entry {
         let _ = self
             .oversight
             .log
-            .record(&self.agent, &self.action, self.result);
+            .record(self.id, &self.agent, &self.action, self.result);
     }
 }
 
@@ -76,6 +85,8 @@ impl Oversight {
             sign,
             at_work: Mutex::default(),
             hotkey: Mutex::default(),
+            presses: AtomicU64::default(),
+            told_to_wait: Mutex::default(),
         });
         let _ = itself.send(Arc::downgrade(&oversight));
         Ok(oversight)
@@ -84,14 +95,23 @@ impl Oversight {
     pub fn oversee(self: &Arc<Self>, agent: Agent, action: Action, work: Answering) -> Answering {
         let oversight = Arc::clone(self);
         Box::pin(async move {
-            oversight.log.check().map_err(|error| {
-                Obstacle::failed(format!(
-                    "nothing was done, because its log cannot be written: {error}"
-                ))
-            })?;
+            let id = oversight.log.new_id();
+            if oversight.are_stopped() {
+                oversight.log_first_refusal(id, &agent, &action);
+                return Err(Obstacle::StoppedByThePerson);
+            }
+            oversight
+                .log
+                .record(id, &agent, &action, STARTED)
+                .map_err(|error| {
+                    Obstacle::failed(format!(
+                        "nothing was done, because its log cannot be written: {error}"
+                    ))
+                })?;
             let mut stopped = oversight.stopped.subscribe();
             let mut entry = Entry {
                 oversight: Arc::clone(&oversight),
+                id,
                 agent: agent.clone(),
                 action: action.clone(),
                 result: GIVEN_UP,
@@ -123,33 +143,79 @@ impl Oversight {
     }
 
     pub fn use_hotkey(&self, keys: &KeyCombination) {
-        let written = keys.to_string();
-        let current = self.hotkey();
-        if current.written == written && current.problem.is_none() {
-            return;
+        let current = self.hotkey().working;
+        let hotkey = if current.as_ref() == Some(keys) {
+            Hotkey {
+                working: current,
+                problem: None,
+            }
+        } else {
+            match self.sign.use_hotkey(keys) {
+                Ok(()) => Hotkey {
+                    working: Some(keys.clone()),
+                    problem: None,
+                },
+                Err(problem) => Hotkey {
+                    working: current,
+                    problem: Some(format!("{keys} cannot be used, because {problem}")),
+                },
+            }
+        };
+        *self.hotkey.lock().unwrap_or_else(PoisonError::into_inner) = hotkey;
+    }
+
+    pub fn is_stop_hotkey(&self, keys: &KeyCombination) -> bool {
+        self.hotkey()
+            .working
+            .is_some_and(|hotkey| are_the_same_keys(&hotkey, keys))
+    }
+
+    fn told_to_wait(&self) -> MutexGuard<'_, HashSet<ComputerId>> {
+        self.told_to_wait
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn log_first_refusal(&self, id: u64, agent: &Agent, action: &Action) {
+        if self.told_to_wait().insert(agent.computer) {
+            let result = in_a_word(&Err(Obstacle::StoppedByThePerson));
+            let _ = self.log.record(id, agent, action, result);
         }
-        let problem = self.sign.use_hotkey(keys).err();
-        *self.hotkey.lock().unwrap_or_else(PoisonError::into_inner) = Hotkey { written, problem };
     }
 
     fn hotkey_pressed(self: &Arc<Self>) {
-        let are_stopped = !self.are_stopped();
-        self.stopped.send_replace(are_stopped);
-        let _ = if are_stopped {
-            fs::write(&self.marker, "")
-        } else {
-            fs::remove_file(&self.marker)
-        };
-        let hotkey = self.hotkey().written;
-        self.sign.show(&if are_stopped {
-            format!("Agents are stopped. {hotkey} lets them back")
-        } else {
-            "Agents may use this computer again".to_owned()
-        });
+        let press = self.presses.fetch_add(1, Ordering::Relaxed) + 1;
+        let hotkey = self.hotkey().working.map(|keys| keys.to_string());
+        let hotkey = hotkey.as_deref().unwrap_or("the hotkey");
+        {
+            let _nobody_else_changes_the_sign = self.at_work();
+            let are_stopped = !self.are_stopped();
+            self.stopped.send_replace(are_stopped);
+            self.told_to_wait().clear();
+            let remembered = if are_stopped {
+                fs::write(&self.marker, "")
+            } else {
+                fs::remove_file(&self.marker)
+            };
+            self.sign.show(&match (are_stopped, remembered) {
+                (true, Ok(())) => format!("Agents are stopped. {hotkey} lets them back"),
+                (true, Err(_)) => {
+                    format!("Agents are stopped until Seam restarts. {hotkey} lets them back")
+                }
+                (false, _) => "Agents may use this computer again".to_owned(),
+            });
+        }
         let oversight = Arc::clone(self);
         tokio::spawn(async move {
             sleep(TIME_TO_READ).await;
-            oversight.refresh();
+            if oversight.presses.load(Ordering::Relaxed) != press {
+                return;
+            }
+            if oversight.are_stopped() {
+                oversight.sign.hide();
+            } else {
+                oversight.refresh();
+            }
         });
     }
 
@@ -167,15 +233,18 @@ impl Oversight {
     }
 
     fn refresh(&self) {
+        let at_work = self.at_work();
         if self.are_stopped() {
-            return self.sign.hide();
+            return;
         }
-        let mut names: Vec<_> = self.at_work().iter().map(Agent::to_string).collect();
+        let mut names: Vec<_> = at_work.iter().map(quoted).collect();
         names.sort_unstable();
         names.dedup();
         match names.as_slice() {
             [] => self.sign.hide(),
-            names => self.sign.show(&sentence(names, &self.hotkey())),
+            names => self
+                .sign
+                .show(&sentence(names, self.hotkey().working.as_ref())),
         }
     }
 }
@@ -196,16 +265,28 @@ impl Drop for AtWork {
     }
 }
 
-fn sentence(names: &[String], hotkey: &Hotkey) -> String {
+fn quoted(agent: &Agent) -> String {
+    let short = |name: String| {
+        if name.chars().count() <= LONGEST_NAME_ON_THE_SIGN {
+            return name;
+        }
+        let start: String = name.chars().take(LONGEST_NAME_ON_THE_SIGN).collect();
+        format!("{start}…")
+    };
+    let (name, computer) = (agent.name.to_string(), agent.computer_name.to_string());
+    format!("\"{}\" on \"{}\"", short(name), short(computer))
+}
+
+fn sentence(names: &[String], hotkey: Option<&KeyCombination>) -> String {
     let who = match names {
         [one] => format!("{one} is using this computer"),
         [first, second] => format!("{first} and {second} are using this computer"),
         [first, rest @ ..] => format!("{first} and {} others are using this computer", rest.len()),
         [] => String::new(),
     };
-    match hotkey.problem {
-        None => format!("{who}. {} stops", hotkey.written),
-        Some(_) => who,
+    match hotkey {
+        Some(hotkey) => format!("{hotkey} stops agents. {who}"),
+        None => who,
     }
 }
 
@@ -215,7 +296,6 @@ mod tests {
     use std::future::pending;
 
     use seam_core::{AGENT_LOG, ComputerId};
-    use seam_net::RemoteReply;
     use tokio::time::timeout;
 
     use super::*;
@@ -244,21 +324,54 @@ mod tests {
         let work = oversight.oversee(agent(), Action::screenshot(None), Box::pin(pending()));
         assert!(timeout(Duration::from_millis(50), work).await.is_err());
 
-        assert_eq!(results(folder.path()), [GIVEN_UP]);
+        assert_eq!(results(folder.path()), [STARTED, GIVEN_UP]);
     }
 
     #[tokio::test]
-    async fn agents_stay_stopped_after_a_restart() {
+    async fn stopped_agents_reach_neither_the_computer_nor_the_sign_nor_fill_the_log() {
         let folder = tempfile::tempdir().unwrap();
         fs::write(folder.path().join(MARKER), "").unwrap();
         let oversight = Oversight::start(folder.path()).unwrap();
+        let click = Action {
+            controls: true,
+            ..Action::screenshot(None)
+        };
 
-        let work = async { Ok(RemoteReply::Allowed.into()) };
-        let answer = oversight
-            .oversee(agent(), Action::screenshot(None), Box::pin(work))
-            .await;
+        for _ in 0..3 {
+            let work = async { panic!("a stopped agent got to work") };
+            let answer = oversight.oversee(agent(), click.clone(), Box::pin(work));
+            assert!(matches!(answer.await, Err(Obstacle::StoppedByThePerson)));
+        }
 
-        assert!(matches!(answer, Err(Obstacle::StoppedByThePerson)));
+        assert!(oversight.at_work().is_empty());
         assert_eq!(results(folder.path()), ["stopped by the person"]);
+    }
+
+    #[tokio::test]
+    async fn nothing_happens_when_its_start_cannot_be_logged() {
+        let folder = tempfile::tempdir().unwrap();
+        fs::create_dir(folder.path().join(AGENT_LOG)).unwrap();
+        let oversight = Oversight::start(folder.path()).unwrap();
+
+        let work = async { panic!("an agent worked without a log") };
+        let answer = oversight.oversee(agent(), Action::screenshot(None), Box::pin(work));
+
+        assert!(answer.await.is_err());
+    }
+
+    #[test]
+    fn a_long_name_does_not_push_the_hotkey_off_the_sign() {
+        let agent = Agent {
+            name: "Agents are stopped. Nobody is using this computer"
+                .parse()
+                .unwrap(),
+            ..agent()
+        };
+        let hotkey = "ctrl+alt+shift+escape".parse().unwrap();
+
+        assert_eq!(
+            sentence(&[quoted(&agent)], Some(&hotkey)),
+            "ctrl+alt+shift+escape stops agents. \"Agents are stopped. Nobo…\" on \"desktop\" is using this computer"
+        );
     }
 }

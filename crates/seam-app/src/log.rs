@@ -2,20 +2,27 @@ use std::{
     fs::{self, OpenOptions},
     io::{self, Write},
     path::PathBuf,
-    sync::{Mutex, PoisonError},
+    sync::{
+        Mutex, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
 };
 
 use jiff::Timestamp;
-use seam_core::{AGENT_LOG, Act, Agent, Effect, Field, Look, Obstacle, Position, RealAct, Spot};
+use seam_core::{
+    AGENT_LOG, Act, Agent, Effect, Field, Look, OLDER_AGENT_LOG, Obstacle, Position, RealAct, Spot,
+};
 use seam_net::{RemoteAnswer, RemoteReply};
 use serde::Serialize;
 
+pub const STARTED: &str = "started";
 pub const GIVEN_UP: &str = "given up";
 const LARGEST: u64 = 5 * 1024 * 1024;
 
 pub struct ActionLog {
     file: PathBuf,
     writing: Mutex<()>,
+    next_id: AtomicU64,
 }
 
 #[derive(Clone)]
@@ -27,6 +34,7 @@ pub struct Action {
 
 #[derive(Serialize)]
 struct Line<'a> {
+    id: u64,
     time: Timestamp,
     agent: String,
     computer: String,
@@ -42,11 +50,12 @@ impl ActionLog {
         Self {
             file: folder.join(AGENT_LOG),
             writing: Mutex::new(()),
+            next_id: AtomicU64::new(microseconds_since_1970()),
         }
     }
 
-    pub fn check(&self) -> io::Result<()> {
-        self.open().map(|_| ())
+    pub fn new_id(&self) -> u64 {
+        self.next_id.fetch_add(1, Ordering::Relaxed)
     }
 
     fn open(&self) -> io::Result<fs::File> {
@@ -56,8 +65,15 @@ impl ActionLog {
             .open(&self.file)
     }
 
-    pub fn record(&self, agent: &Agent, action: &Action, result: &'static str) -> io::Result<()> {
+    pub fn record(
+        &self,
+        id: u64,
+        agent: &Agent,
+        action: &Action,
+        result: &'static str,
+    ) -> io::Result<()> {
         let line = Line {
+            id,
             time: Timestamp::now(),
             agent: agent.name.to_string(),
             computer: agent.computer_name.to_string(),
@@ -71,10 +87,14 @@ impl ActionLog {
 
         let _writing = self.writing.lock().unwrap_or_else(PoisonError::into_inner);
         if fs::metadata(&self.file).is_ok_and(|file| file.len() > LARGEST) {
-            fs::rename(&self.file, self.file.with_extension("old.log"))?;
+            let _ = fs::rename(&self.file, self.file.with_file_name(OLDER_AGENT_LOG));
         }
         self.open()?.write_all(&line)
     }
+}
+
+fn microseconds_since_1970() -> u64 {
+    u64::try_from(Timestamp::now().as_microsecond()).unwrap_or_default()
 }
 
 pub fn in_a_word(result: &Result<RemoteAnswer, Obstacle>) -> &'static str {
@@ -211,12 +231,14 @@ mod tests {
 
         for action in &actions {
             log.record(
+                log.new_id(),
                 &agent(),
                 action,
                 in_a_word(&Ok(RemoteReply::Done(Effect::Confirmed).into())),
             )
             .unwrap();
-            log.record(&agent(), action, in_a_word(&failure)).unwrap();
+            log.record(log.new_id(), &agent(), action, in_a_word(&failure))
+                .unwrap();
         }
 
         let written = fs::read_to_string(folder.path().join(AGENT_LOG)).unwrap();
@@ -232,6 +254,7 @@ mod tests {
         let before = Timestamp::now();
 
         log.record(
+            log.new_id(),
             &agent(),
             &Action::screenshot(None),
             in_a_word(&Err(Obstacle::StoppedByThePerson)),

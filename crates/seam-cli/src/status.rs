@@ -65,15 +65,17 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
 }
 
 fn print_this_computer(this_computer: &ThisComputer) {
-    let hotkey = &this_computer.stop_hotkey;
     println!("Name:    {}", this_computer.name);
     println!("Key:     {}", this_computer.id.start());
+    let hotkey = this_computer.stop_hotkey.as_deref();
+    match (this_computer.agents_are_stopped, hotkey) {
+        (true, Some(hotkey)) => println!("Agents:  stopped. {hotkey} lets them back"),
+        (true, None) => println!("Agents:  stopped, and no hotkey lets them back"),
+        (false, Some(hotkey)) => println!("Agents:  may work. {hotkey} stops them"),
+        (false, None) => println!("Agents:  may work, and no hotkey stops them"),
+    }
     if let Some(problem) = &this_computer.stop_hotkey_problem {
-        println!("Agents:  {hotkey} cannot stop them, because {problem}");
-    } else if this_computer.agents_are_stopped {
-        println!("Agents:  stopped. {hotkey} lets them back");
-    } else {
-        println!("Agents:  may work. {hotkey} stops them");
+        println!("Hotkey:  {problem}");
     }
     if let Some(problem) = &this_computer.config_problem {
         println!("Config:  {problem}");

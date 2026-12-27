@@ -13,10 +13,11 @@ use windows::{
         Foundation::{COLORREF, HWND, LPARAM, LRESULT, RECT, SIZE, WPARAM},
         Graphics::Gdi::{
             BeginPaint, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, CreateFontW, CreateRoundRectRgn,
-            CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER, DT_SINGLELINE, DT_VCENTER, DeleteObject,
-            DrawTextW, EndPaint, FF_DONTCARE, FW_SEMIBOLD, FillRect, GetDC, GetTextExtentPoint32W,
-            HFONT, InvalidateRect, OUT_DEFAULT_PRECIS, PAINTSTRUCT, ReleaseDC, SelectObject,
-            SetBkMode, SetTextColor, SetWindowRgn, TRANSPARENT,
+            CreateSolidBrush, DEFAULT_CHARSET, DT_CENTER, DT_END_ELLIPSIS, DT_NOPREFIX,
+            DT_SINGLELINE, DT_VCENTER, DeleteObject, DrawTextW, EndPaint, FF_DONTCARE, FW_SEMIBOLD,
+            FillRect, GetDC, GetTextExtentPoint32W, HFONT, InvalidateRect, OUT_DEFAULT_PRECIS,
+            PAINTSTRUCT, ReleaseDC, SelectObject, SetBkMode, SetTextColor, SetWindowRgn,
+            TRANSPARENT,
         },
         System::LibraryLoader::GetModuleHandleW,
         UI::{
@@ -33,8 +34,8 @@ use windows::{
                 GetSystemMetrics, GetWindowTextW, HWND_TOPMOST, LWA_ALPHA, MSG, PostMessageW,
                 RegisterClassW, SM_CXSCREEN, SW_HIDE, SWP_NOACTIVATE, SWP_SHOWWINDOW,
                 SetLayeredWindowAttributes, SetWindowPos, SetWindowTextW, ShowWindow, WM_APP,
-                WM_HOTKEY, WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW,
-                WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+                WM_CLOSE, WM_HOTKEY, WM_PAINT, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+                WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
             },
         },
     },
@@ -42,7 +43,7 @@ use windows::{
 };
 
 const ORDERS_ARRIVED: u32 = WM_APP + 1;
-const HOTKEY: i32 = 1;
+const HOTKEYS: [i32; 2] = [1, 2];
 const BACKGROUND: COLORREF = COLORREF(0x0024_1C8F);
 const FOREGROUND: COLORREF = COLORREF(0x00FF_FFFF);
 const MOSTLY_OPAQUE: u8 = 235;
@@ -166,7 +167,8 @@ fn create_window() -> windows::core::Result<HWND> {
 
 fn follow_orders(window: HWND, orders: &mpsc::Receiver<Order>, on_hotkey: &impl Fn()) {
     let mut message = MSG::default();
-    while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 > 0 {
+    let mut hotkey = None;
+    while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 != -1 {
         if message.message == WM_HOTKEY {
             on_hotkey();
         }
@@ -177,7 +179,7 @@ fn follow_orders(window: HWND, orders: &mpsc::Receiver<Order>, on_hotkey: &impl 
                     let _ = unsafe { ShowWindow(window, SW_HIDE) };
                 }
                 Order::UseHotkey(code, answer) => {
-                    let _ = answer.send(use_hotkey(window, code));
+                    let _ = answer.send(use_hotkey(window, code, &mut hotkey));
                 }
             }
         }
@@ -185,19 +187,29 @@ fn follow_orders(window: HWND, orders: &mpsc::Receiver<Order>, on_hotkey: &impl 
     }
 }
 
-fn use_hotkey(window: HWND, code: HotkeyCode) -> Result<(), String> {
-    let _ = unsafe { UnregisterHotKey(Some(window), HOTKEY) };
-    unsafe { RegisterHotKey(Some(window), HOTKEY, code.modifiers, code.key) }
-        .map_err(|_| "another program already uses it".to_owned())
+fn use_hotkey(window: HWND, code: HotkeyCode, current: &mut Option<i32>) -> Result<(), String> {
+    let [first, second] = HOTKEYS;
+    let next = if *current == Some(first) {
+        second
+    } else {
+        first
+    };
+    unsafe { RegisterHotKey(Some(window), next, code.modifiers, code.key) }
+        .map_err(|_| "another program already uses it".to_owned())?;
+    if let Some(previous) = current.replace(next) {
+        let _ = unsafe { UnregisterHotKey(Some(window), previous) };
+    }
+    Ok(())
 }
 
 fn show(window: HWND, text: &str) {
     let scaled = |size: i32| size * dpi_of(window) / NORMAL_DPI;
     let text = HSTRING::from(text);
     let _ = unsafe { SetWindowTextW(window, &text) };
-    let width = width_of(window, &text) + 2 * scaled(SIDE);
+    let widest = unsafe { GetSystemMetrics(SM_CXSCREEN) };
+    let width = (width_of(window, &text) + 2 * scaled(SIDE)).min(widest);
     let height = scaled(HEIGHT);
-    let left = (unsafe { GetSystemMetrics(SM_CXSCREEN) } - width) / 2;
+    let left = (widest - width) / 2;
     let shape = unsafe { CreateRoundRectRgn(0, -height, width + 1, height + 1, height, height) };
     unsafe { SetWindowRgn(window, Some(shape), true) };
     let _ = unsafe {
@@ -275,6 +287,10 @@ unsafe extern "system" fn respond(
         paint(window);
         return LRESULT(0);
     }
+    let another_program_wants_it_gone = message == WM_CLOSE;
+    if another_program_wants_it_gone {
+        return LRESULT(0);
+    }
     unsafe { DefWindowProcW(window, message, first, second) }
 }
 
@@ -297,9 +313,43 @@ fn paint(window: HWND) {
             context,
             &mut text[..length],
             &mut area,
-            DT_CENTER | DT_VCENTER | DT_SINGLELINE,
+            DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_END_ELLIPSIS | DT_NOPREFIX,
         );
         SelectObject(context, before);
         let _ = EndPaint(window, &painting);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use windows::Win32::UI::WindowsAndMessaging::{IsWindow, SendMessageW};
+
+    use super::*;
+
+    fn keys(written: &str) -> KeyCombination {
+        written.parse().unwrap()
+    }
+
+    #[test]
+    fn a_hotkey_that_is_taken_leaves_the_old_one_working() {
+        let (ours, theirs) = (Sign::start(|| {}).unwrap(), Sign::start(|| {}).unwrap());
+        ours.use_hotkey(&keys("ctrl+alt+shift+win+f9")).unwrap();
+        theirs.use_hotkey(&keys("ctrl+alt+shift+win+f10")).unwrap();
+
+        assert!(ours.use_hotkey(&keys("ctrl+alt+shift+win+f10")).is_err());
+
+        let still_ours = theirs.use_hotkey(&keys("ctrl+alt+shift+win+f9"));
+        assert!(still_ours.is_err());
+    }
+
+    #[test]
+    fn another_program_cannot_close_the_sign() {
+        let sign = Sign::start(|| {}).unwrap();
+        let window = HWND(sign.window as *mut _);
+
+        unsafe { SendMessageW(window, WM_CLOSE, None, None) };
+
+        assert!(unsafe { IsWindow(Some(window)) }.as_bool());
     }
 }

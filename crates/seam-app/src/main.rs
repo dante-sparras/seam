@@ -22,7 +22,7 @@ use seam_net::{
     Settings,
 };
 
-use config::ConfigFile;
+use config::{ConfigFile, USUAL_STOP_HOTKEY};
 use oversight::Oversight;
 use this_computer::{Overseen, SignedInComputer};
 use tokio::{task::JoinSet, time::sleep};
@@ -101,8 +101,14 @@ async fn main() -> anyhow::Result<()> {
 
 async fn follow_hotkey(config: ConfigFile, oversight: Arc<Oversight>) {
     loop {
-        if let Ok(choices) = config.read() {
-            oversight.use_hotkey(&choices.stop_hotkey);
+        match config.read() {
+            Ok(choices) => oversight.use_hotkey(&choices.stop_hotkey),
+            Err(_) if oversight.hotkey().working.is_none() => {
+                if let Ok(usual) = USUAL_STOP_HOTKEY.parse() {
+                    oversight.use_hotkey(&usual);
+                }
+            }
+            Err(_) => {}
         }
         sleep(PAUSE_BETWEEN_READS_OF_THE_CONFIG).await;
     }
@@ -124,7 +130,7 @@ async fn answer(
                 name: name.clone(),
                 id,
                 agents_are_stopped: oversight.are_stopped(),
-                stop_hotkey: hotkey.written,
+                stop_hotkey: hotkey.working.map(|keys| keys.to_string()),
                 stop_hotkey_problem: hotkey.problem,
                 config_problem: config.idle_time().err(),
             })
