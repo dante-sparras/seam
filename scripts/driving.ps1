@@ -58,7 +58,8 @@ function Get-FreePort {
 }
 
 function Get-Connections([string] $Copy) {
-    $computers = @((& $seam computers --json --instance $Copy | ConvertFrom-Json).paired)
+    $list = & $seam computers --json --instance $Copy | ConvertFrom-Json
+    $computers = $list ? @($list.paired) : @()
     ($computers | ForEach-Object { "$($_.name)=$($_.connected)" }) -join ','
 }
 
