@@ -2,7 +2,7 @@
 
 A person pairs two computers once, by checking that both show the same code, and from then on they connect by themselves.
 
-- Code: [pair.rs](../../../../crates/seam-cli/src/pair.rs), [computers.rs](../../../../crates/seam-cli/src/computers.rs), [network.rs](../../../../crates/seam-net/src/network.rs), [pairing tests](../../../../crates/seam-net/tests/pairing.rs)
+- Code: [pair.rs](../../../../crates/seam-cli/src/pair.rs), [network.rs](../../../../crates/seam-net/src/network.rs), [pairing tests](../../../../crates/seam-net/tests/pairing.rs)
 - Driver: `pwsh -NoProfile -File scripts/drive-pairing.ps1`
 
 ## Sub-features
@@ -11,7 +11,6 @@ A person pairs two computers once, by checking that both show the same code, and
 - `seam pair <name>` calls a computer on the local network. `seam pair <address>` calls one anywhere, with an optional port.
 - Both show a code and ask whether the other shows the same one. Both people have to say yes, and only what is typed after the code appears counts.
 - `seam pair --json` prints one line for each step, and reads `yes` or `no` as a line of input.
-- `seam computers` lists the paired computers and whether each is connected. `--json` adds their ids.
 - Paired computers connect again after a restart or a new address.
 
 ## How to get to it (user POV)

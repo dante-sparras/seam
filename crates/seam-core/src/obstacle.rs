@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use crate::{ComputerName, Permission};
 
 pub const LONGEST_REQUEST: Duration = Duration::from_secs(150);
+pub const LONGEST_SHORT_REQUEST: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

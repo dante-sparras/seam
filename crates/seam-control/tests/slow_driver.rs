@@ -7,8 +7,8 @@ use seam_core::{Act, Agent, ComputerId, Effect, Field, MouseButton, Spot};
 use tempfile::TempDir;
 use tokio::time::sleep;
 
-const PATIENCE: Duration = Duration::from_millis(600);
-const LONGER_THAN_THE_SLOW_CALL: Duration = Duration::from_millis(1500);
+const PATIENCE: Duration = Duration::from_secs(3);
+const LONGER_THAN_THE_SLOW_CALL: Duration = Duration::from_secs(5);
 
 struct StandIn {
     folder: TempDir,

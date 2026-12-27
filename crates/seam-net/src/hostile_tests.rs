@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use seam_core::{Act, Agent, ComputerId, Look, Permission, Permissions};
+use seam_core::{Act, Agent, ComputerId, Look, Permission, Permissions, Presence};
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
 
@@ -31,6 +31,10 @@ struct Slow {
 impl ThisComputer for Slow {
     fn permissions_of(&self, _: ComputerId) -> Permissions {
         Permissions::from([Permission::See])
+    }
+
+    fn presence(&self) -> Presence {
+        Presence::idle_for(Duration::from_secs(0))
     }
 
     fn look(&self, _: Agent, _: Look) -> Answering {

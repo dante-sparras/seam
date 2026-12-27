@@ -119,6 +119,7 @@ try {
             $listed = (& $seam windows @onLaptop --json | ConvertFrom-Json).windows | Where-Object title -EQ $scaled.Title
             $tree = & $seam elements @onLaptop --window $listed.id
             $null = & $seam click @onLaptop --element (Get-ElementId $tree 'Save')
+            Start-Sleep -Milliseconds 700
             & $seam screenshot @onLaptop --to (Join-Path $PSScriptRoot '../target/agents-at-work.png')
         }
         else { Write-Output 'skip  a scaled monitor, because only CI may change the display' }

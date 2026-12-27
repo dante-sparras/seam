@@ -2,7 +2,7 @@
 
 Seam replaces Synergy for daily use on Windows 11, and lets agents see and control the same computers. The [glossary](GLOSSARY.md) defines the terms.
 
-So far `seam status`, pairing, the connection between paired computers, permissions, screenshots and background control are built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
+So far `seam status`, pairing, the connection between paired computers, permissions, screenshots, background control and the list of computers are built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
 
 ## Scope
 
@@ -33,7 +33,7 @@ Sharing behaves like Synergy. Where this page is silent, match Synergy, using th
 
 An agent names the computer it means in every command. It can:
 
-1. List the computers, and see which one has the shared pointer and where the person is active.
+1. List the computers, and see which one has the shared pointer and where the person is active. A computer tells this only to those that may see it.
 2. Take a screenshot of one monitor, with one pixel for each pixel of the monitor. A position in the picture is the position to click on that monitor, whatever its scaling. Monitors are numbered from 1, with the primary one first and the rest from left to right.
 3. Read the UI elements of a window.
 4. Click, type, scroll and press keys.
