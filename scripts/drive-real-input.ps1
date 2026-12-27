@@ -91,10 +91,12 @@ try {
         [Seam.Display]::TouchMouse(0)
         Assert-Equal 1 (Wait-Exit $typing) 'exit code when the person takes over'
         Assert-Equal $true ($typing.StandardError.ReadToEnd() -match 'took over') 'reason when the person takes over'
+        $timeForTheWindowToCatchUp = 1
+        Start-Sleep -Seconds $timeForTheWindowToCatchUp
         $stopped = (Read-Report $report).text
         Start-Sleep -Seconds 5
         Assert-Equal $stopped.Length (Read-Report $report).text.Length 'length of the text long after the person took over'
-        Assert-Equal $true ($stopped.Length -lt 3000) 'text cut short'
+        Assert-Equal $true ($stopped.Length -lt 1000) "text of $($stopped.Length) characters being cut short"
         Assert-Equal 0 ([Seam.Display]::KeysHeld()) 'keys held after the person took over'
 
         [Seam.Display]::TouchMouse(0)
