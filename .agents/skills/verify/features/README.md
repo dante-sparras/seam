@@ -8,5 +8,6 @@ Every user-facing feature, with the driver that proves it. CI runs every driver.
 | [control](control.md) | Reads and controls windows of a paired computer in the background |
 | [pair](pair.md) | Pairs two computers by comparing a code |
 | [permissions](permissions.md) | Decides what each paired computer may do to this one |
+| [real-input](real-input.md) | Uses the real mouse and keyboard while the person is idle |
 | [screenshot](screenshot.md) | Saves a picture of a paired computer's screen |
 | [status](status.md) | Asks whether Seam's app and service are running on this computer |

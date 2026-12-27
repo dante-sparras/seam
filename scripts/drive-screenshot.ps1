@@ -57,7 +57,8 @@ try {
         Assert-Equal 1 $LASTEXITCODE 'exit code with only the control permission'
         $null = Invoke-Allow $desktop $laptop @('see') $true
 
-        Assert-MatchesScreen 'at 100%'
+        if ($env:CI) { Set-Display 1920 1080 100 }
+        Assert-MatchesScreen 'at its first scaling'
         $line = & $seam screenshot --on $laptop --to $picture --instance $desktop
         Assert-Equal "Saved monitor 1 of 1 on $laptop, $(Get-PrimaryMonitorSize) pixels, to $picture" $line 'line for a person'
         Push-Location $folder

@@ -180,6 +180,8 @@ fn in_words(time: Duration) -> String {
 
 #[cfg(test)]
 mod tests {
+    use seam_core::USUAL_IDLE_TIME;
+
     use super::*;
 
     const HERE: ComputerId = ComputerId::from_bytes([1; 32]);
@@ -187,7 +189,7 @@ mod tests {
     const TABLET: ComputerId = ComputerId::from_bytes([3; 32]);
 
     fn idle(seconds: u64) -> Presence {
-        Presence::idle_for(Duration::from_secs(seconds))
+        Presence::new(Duration::from_secs(seconds), USUAL_IDLE_TIME)
     }
 
     #[test]

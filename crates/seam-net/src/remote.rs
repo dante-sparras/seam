@@ -1,21 +1,38 @@
 use std::{pin::Pin, time::Duration};
 
 use seam_core::{
-    Act, Agent, AgentName, ComputerId, Effect, LONGEST_SHORT_REQUEST, Look, Permission,
-    Permissions, Presence, Screenshot, Seen,
+    Act, Agent, AgentName, ComputerId, Effect, LONGEST_SHORT_REQUEST, Look, Obstacle, Permission,
+    Permissions, Presence, RealAct, Screenshot, Seen,
 };
 use serde::{Deserialize, Serialize};
 
+pub const LONGEST_WAIT_FOR_THE_PERSON: Duration = Duration::from_secs(60);
+const TIME_FOR_THE_LONGEST_TEXT: Duration = Duration::from_secs(85);
 pub(crate) const TIME_ON_THE_WAY: Duration = Duration::from_secs(1);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RemoteRequest {
-    Check { permission: Permission },
+    Check {
+        permission: Permission,
+    },
     Presence,
-    Screenshot { monitor: Option<u32> },
-    Look { agent: AgentName, look: Look },
-    Act { agent: AgentName, act: Act },
+    Screenshot {
+        monitor: Option<u32>,
+    },
+    Look {
+        agent: AgentName,
+        look: Look,
+    },
+    Act {
+        agent: AgentName,
+        act: Act,
+    },
+    UseRealInput {
+        agent: AgentName,
+        act: RealAct,
+        wait_seconds: u8,
+    },
 }
 
 impl RemoteRequest {
@@ -23,7 +40,7 @@ impl RemoteRequest {
         match self {
             Self::Check { permission } => *permission,
             Self::Presence | Self::Screenshot { .. } | Self::Look { .. } => Permission::See,
-            Self::Act { .. } => Permission::Control,
+            Self::Act { .. } | Self::UseRealInput { .. } => Permission::Control,
         }
     }
 
@@ -31,11 +48,19 @@ impl RemoteRequest {
         matches!(self, Self::Check { .. } | Self::Presence)
     }
 
+    pub(crate) fn ends_with_its_asker(&self) -> bool {
+        matches!(self, Self::UseRealInput { .. })
+    }
+
     pub(crate) fn time_to_answer(&self) -> Duration {
         match self {
             Self::Check { .. } | Self::Presence => LONGEST_SHORT_REQUEST - TIME_ON_THE_WAY,
             Self::Screenshot { .. } | Self::Look { .. } | Self::Act { .. } => {
                 Duration::from_secs(15)
+            }
+            Self::UseRealInput { wait_seconds, .. } => {
+                LONGEST_WAIT_FOR_THE_PERSON.min(Duration::from_secs((*wait_seconds).into()))
+                    + TIME_FOR_THE_LONGEST_TEXT
             }
         }
     }
@@ -66,7 +91,7 @@ impl From<RemoteReply> for RemoteAnswer {
     }
 }
 
-pub type Answering = Pin<Box<dyn Future<Output = Result<RemoteAnswer, String>> + Send>>;
+pub type Answering = Pin<Box<dyn Future<Output = Result<RemoteAnswer, Obstacle>> + Send>>;
 
 pub trait ThisComputer: Send + Sync + 'static {
     fn permissions_of(&self, other: ComputerId) -> Permissions;
@@ -74,4 +99,5 @@ pub trait ThisComputer: Send + Sync + 'static {
     fn take_screenshot(&self, monitor: Option<u32>) -> Answering;
     fn look(&self, agent: Agent, look: Look) -> Answering;
     fn act(&self, agent: Agent, act: Act) -> Answering;
+    fn use_real_input(&self, agent: Agent, act: RealAct, wait: Duration) -> Answering;
 }

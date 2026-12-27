@@ -12,7 +12,8 @@ function Invoke-Patiently([scriptblock] $Action) {
 
 function Write-Report([string] $Path, [hashtable] $State) {
     $unfinished = "$Path.unfinished"
-    [IO.File]::WriteAllText($unfinished, ($State | ConvertTo-Json -Compress))
+    $allowsHalfCharacters = [Text.UTF8Encoding]::new($false, $false)
+    [IO.File]::WriteAllText($unfinished, ($State | ConvertTo-Json -Compress), $allowsHalfCharacters)
     Invoke-Patiently { [IO.File]::Move($unfinished, $Path, $true) }
 }
 

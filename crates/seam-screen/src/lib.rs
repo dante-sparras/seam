@@ -1,11 +1,12 @@
 mod capture;
 mod encode;
 
-use seam_core::Monitor;
+use seam_core::{Monitor, Position};
 use thiserror::Error;
 
 pub use capture::PhysicalPixels;
-use capture::{copy_pixels, is_ordinary_desktop_shown, unnumbered_monitors};
+pub use capture::is_ordinary_desktop_shown;
+use capture::{copy_pixels, unnumbered_monitors};
 use encode::png_from_bgrx;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -50,7 +51,8 @@ pub fn take_picture(number: Option<u32>) -> Result<Picture, ScreenError> {
     })
 }
 
-pub fn position_on_the_desktop(monitor: u32, x: u32, y: u32) -> Result<(i32, i32), ScreenError> {
+pub fn position_on_the_desktop(position: Position) -> Result<(i32, i32), ScreenError> {
+    let Position { monitor, x, y } = position;
     let _physical_pixels = PhysicalPixels::on_this_thread();
     let monitors = numbered(unnumbered_monitors()?);
     let monitor = find(&monitors, monitor)?;

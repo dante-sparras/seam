@@ -4,7 +4,8 @@ use std::{
 };
 
 use seam_core::{
-    Act, Agent, Direction, Effect, Field, Look, MouseButton, Seen, Spot, Window, WindowId,
+    Act, Agent, Direction, Effect, Field, Look, MouseButton, Position, Seen, Spot, Window,
+    WindowId, is_service_program,
 };
 use seam_screen::position_on_the_desktop;
 use serde::Deserialize;
@@ -122,9 +123,7 @@ impl BackgroundControl {
             } => {
                 let mut arguments = match on {
                     Spot::Element(element) => on_element(&element.into(), agent),
-                    Spot::Position { monitor, x, y } => {
-                        at_position(&driver, monitor, (x, y), agent).await?
-                    }
+                    Spot::Position(position) => at_position(&driver, position, agent).await?,
                 };
                 arguments.insert("button".to_owned(), json!(button_name(button)));
                 arguments.insert("count".to_owned(), json!(if is_double { 2 } else { 1 }));
@@ -164,11 +163,10 @@ impl BackgroundControl {
 
 async fn at_position(
     driver: &CuaDriver,
-    monitor: u32,
-    (x, y): (u32, u32),
+    position: Position,
     agent: &Agent,
 ) -> Result<Map<String, Value>, ControlError> {
-    let (left, top) = position_on_the_desktop(monitor, x, y)?;
+    let (left, top) = position_on_the_desktop(position)?;
     let window = window_at(left, top).ok_or(ControlError::NothingThere)?;
     let mut arguments = on_window(window, agent)?;
     let mut look = arguments.clone();
@@ -195,6 +193,9 @@ fn session(agent: &Agent) -> Value {
 
 fn on_window(window: WindowId, agent: &Agent) -> Result<Map<String, Value>, ControlError> {
     let process = process_of(window).ok_or(ControlError::NoSuchWindow(window))?;
+    if is_service_program(process) {
+        return Err(ControlError::OnlyForThePerson);
+    }
     Ok(Map::from_iter([
         ("window_id".to_owned(), json!(window)),
         ("pid".to_owned(), json!(process)),

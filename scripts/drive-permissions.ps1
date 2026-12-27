@@ -67,7 +67,10 @@ try {
         Assert-Equal 0 $answer.Exit "exit code after a yes, with problem '$($answer.Problem)'"
         Assert-Equal $true ($answer.Output.EndsWith("$desktop may now see")) 'answer to allow'
         Assert-Equal 'see' (Get-Allowed) 'what the desktop may do after allowing see'
+        $silent = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\System').ConsentPromptBehaviorAdmin -eq 0
+        Assert-Equal $false $answer.Question.Contains('Warning') 'warning about administrator rights when only see is asked'
         $answer = Invoke-Allow $desktop $laptop @('control', 'secure-desktop') $true
+        Assert-Equal $silent $answer.Question.Contains('without asking') 'warning when Windows gives administrator rights without asking'
         Assert-Equal 'see,control,secure-desktop' (Get-Allowed) 'what the desktop may do after allowing everything'
 
         Stop-Process -InputObject $laptopApp

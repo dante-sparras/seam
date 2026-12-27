@@ -1,7 +1,7 @@
 use anyhow::{Context, bail};
 use seam_core::{
     Act, AgentName, ComputerId, ComputerName, Effect, Instance, Look, Obstacle, Permission,
-    Screenshot, Seen,
+    RealAct, Screenshot, Seen,
 };
 use seam_ipc::{
     Answer, App, AppReply, AppRequest, Computer, Endpoint, Pairing, Whereabouts, ask,
@@ -26,7 +26,7 @@ impl RunningApp {
 
     pub async fn this_computer(&self) -> anyhow::Result<(ComputerName, ComputerId)> {
         match self.ask(&AppRequest::ThisComputer).await? {
-            AppReply::ThisComputer { name, id } => Ok((name, id)),
+            AppReply::ThisComputer { name, id, .. } => Ok((name, id)),
             other => bail!("the app gave an unexpected answer: {other:?}"),
         }
     }
@@ -109,6 +109,25 @@ impl RunningApp {
             computer,
             agent,
             act,
+        };
+        match self.ask(&request).await? {
+            AppReply::Act(result) => Ok(result),
+            other => bail!("the app gave an unexpected answer: {other:?}"),
+        }
+    }
+
+    pub async fn use_real_input(
+        &self,
+        computer: ComputerId,
+        agent: AgentName,
+        act: RealAct,
+        wait_seconds: u8,
+    ) -> anyhow::Result<Result<Effect, Obstacle>> {
+        let request = AppRequest::UseRealInput {
+            computer,
+            agent,
+            act,
+            wait_seconds,
         };
         match self.ask(&request).await? {
             AppReply::Act(result) => Ok(result),

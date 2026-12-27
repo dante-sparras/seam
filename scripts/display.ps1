@@ -107,6 +107,15 @@ namespace Seam
 
         [DllImport("user32")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
 
+        [DllImport("user32")] static extern short GetAsyncKeyState(int key);
+
+        public static int KeysHeld()
+        {
+            int held = 0;
+            for (int key = 1; key < 255; key++) { if (GetAsyncKeyState(key) < 0) { held++; } }
+            return held;
+        }
+
         public static void TouchMouse(uint mark)
         {
             const uint Move = 1;

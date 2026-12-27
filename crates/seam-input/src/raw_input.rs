@@ -10,8 +10,8 @@ use windows::{
             Input::{
                 GetRawInputData, HRAWINPUT, KeyboardAndMouse::GetLastInputInfo,
                 KeyboardAndMouse::LASTINPUTINFO, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER,
-                RID_INPUT, RIDEV_INPUTSINK, RIM_TYPEKEYBOARD, RIM_TYPEMOUSE,
-                RegisterRawInputDevices,
+                RID_HEADER, RID_INPUT, RIDEV_INPUTSINK, RIM_TYPEHID, RIM_TYPEKEYBOARD,
+                RIM_TYPEMOUSE, RegisterRawInputDevices,
             },
             WindowsAndMessaging::{
                 CreateWindowExW, DispatchMessageW, GetMessageW, HWND_MESSAGE, IsWindow, MSG,
@@ -31,6 +31,10 @@ const PAUSE_BETWEEN_TRIES: Duration = Duration::from_secs(1);
 const GENERIC_DESKTOP: u16 = 1;
 const MOUSE: u16 = 2;
 const KEYBOARD: u16 = 6;
+const DIGITIZER: u16 = 0x0D;
+const PEN: u16 = 2;
+const TOUCH_SCREEN: u16 = 4;
+const TOUCHPAD: u16 = 5;
 
 pub trait Listener: Send + 'static {
     fn hear(&self, source: Source);
@@ -104,8 +108,15 @@ fn register() -> windows::core::Result<HWND> {
             None,
         )
     }?;
-    let devices = [MOUSE, KEYBOARD].map(|device| RAWINPUTDEVICE {
-        usUsagePage: GENERIC_DESKTOP,
+    let devices = [
+        (GENERIC_DESKTOP, MOUSE),
+        (GENERIC_DESKTOP, KEYBOARD),
+        (DIGITIZER, PEN),
+        (DIGITIZER, TOUCH_SCREEN),
+        (DIGITIZER, TOUCHPAD),
+    ]
+    .map(|(page, device)| RAWINPUTDEVICE {
+        usUsagePage: page,
         usUsage: device,
         dwFlags: RIDEV_INPUTSINK,
         hwndTarget: window,
@@ -134,6 +145,24 @@ fn hear_until_closed(window: HWND, listener: &impl Listener) {
 }
 
 fn source_of(handle: HRAWINPUT) -> Option<Source> {
+    let mut header = RAWINPUTHEADER::default();
+    let mut size = size_of::<RAWINPUTHEADER>() as u32;
+    let copied = unsafe {
+        GetRawInputData(
+            handle,
+            RID_HEADER,
+            Some((&raw mut header).cast()),
+            &mut size,
+            size_of::<RAWINPUTHEADER>() as u32,
+        )
+    };
+    if copied == u32::MAX {
+        return None;
+    }
+    if header.dwType == RIM_TYPEHID.0 {
+        return Some(Source::Person);
+    }
+
     let mut input = RAWINPUT::default();
     let mut size = size_of::<RAWINPUT>() as u32;
     let copied = unsafe {

@@ -24,7 +24,7 @@ The driver checks the list before and after pairing, without the `see` permissio
 
 - A paired computer tells where the person is only to those that may `see` it.
 - Input counts as the person's unless Seam sent it for an agent. Input from Synergy, remote desktop or another automation tool counts as the person's, so that agents wait. Touch, pen and input to administrator windows also count.
-- Input that cannot be told apart, such as touch, is not counted while a background action of an agent runs, because cua-driver makes some clicks as a pen.
+- Input that raw input does not show is not counted while a background action of an agent runs, because cua-driver makes some clicks as a pen.
 - Input that reaches two computers within a second, as with Synergy, counts here.
 - Another person signed in to the same computer is not noticed.
 - Two copies on one computer share its input, so both show the same person.

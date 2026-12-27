@@ -77,6 +77,7 @@ try {
     Assert-Equal $true ($refusal -match 'does not let this computer control it') 'click refused without control'
 
     if ($isAdministrator) {
+        if ($env:CI) { Set-Display 1920 1080 100 }
         Initialize-Question
         & $service install --instance $laptop
         $null = Invoke-Allow $desktop $laptop @('see') $true

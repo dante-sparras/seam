@@ -2,17 +2,19 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-const IDLE_TIME: Duration = Duration::from_secs(3);
+pub const USUAL_IDLE_TIME: Duration = Duration::from_secs(3);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Presence {
     idle_ms: u64,
+    is_active: bool,
 }
 
 impl Presence {
-    pub fn idle_for(idle: Duration) -> Self {
+    pub fn new(idle: Duration, idle_time: Duration) -> Self {
         Self {
             idle_ms: u64::try_from(idle.as_millis()).unwrap_or(u64::MAX),
+            is_active: idle < idle_time,
         }
     }
 
@@ -21,6 +23,6 @@ impl Presence {
     }
 
     pub fn is_active(self) -> bool {
-        self.idle() < IDLE_TIME
+        self.is_active
     }
 }

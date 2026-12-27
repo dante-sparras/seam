@@ -43,7 +43,7 @@ $script:clicks = 0
 $script:key = ''
 $script:firstLine = 0
 $write = {
-    $state = @{ clicks = $script:clicks; text = $note.Text; key = $script:key; firstLine = $list.TopIndex; handle = [long] $form.Handle; saveHandle = [long] $save.Handle }
+    $state = @{ clicks = $script:clicks; text = $note.Text; key = $script:key; firstLine = $list.TopIndex; handle = [long] $form.Handle; saveHandle = [long] $save.Handle; noteHandle = [long] $note.Handle; listHandle = [long] $list.Handle }
     Write-Report $Report $state
 }
 $save.add_Click({ $script:clicks++; & $write })

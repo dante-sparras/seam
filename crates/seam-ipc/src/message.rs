@@ -2,7 +2,7 @@ use std::{io, time::Duration};
 
 use seam_core::{
     Act, AgentName, ComputerId, ComputerName, Effect, LONGEST_REQUEST, LONGEST_SHORT_REQUEST, Look,
-    Obstacle, Permission, Permissions, Presence, Screenshot, Seen,
+    Obstacle, Permission, Permissions, Presence, RealAct, Screenshot, Seen,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -27,9 +27,10 @@ impl Program for App {
 
     fn time_to_answer(request: &AppRequest) -> Duration {
         match request {
-            AppRequest::Screenshot { .. } | AppRequest::Look { .. } | AppRequest::Act { .. } => {
-                LONGEST_REQUEST
-            }
+            AppRequest::Screenshot { .. }
+            | AppRequest::Look { .. }
+            | AppRequest::Act { .. }
+            | AppRequest::UseRealInput { .. } => LONGEST_REQUEST,
             AppRequest::Check { .. } | AppRequest::Whereabouts => {
                 LONGEST_SHORT_REQUEST + Duration::from_secs(2)
             }
@@ -80,13 +81,23 @@ pub enum AppRequest {
         agent: AgentName,
         act: Act,
     },
+    UseRealInput {
+        computer: ComputerId,
+        agent: AgentName,
+        act: RealAct,
+        wait_seconds: u8,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AppReply {
     Status(Status),
-    ThisComputer { name: ComputerName, id: ComputerId },
+    ThisComputer {
+        name: ComputerName,
+        id: ComputerId,
+        config_problem: Option<String>,
+    },
     Computers(Vec<Computer>),
     Whereabouts(Whereabouts),
     Pairing(Pairing),

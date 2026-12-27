@@ -4,14 +4,14 @@ use std::{
     net::{SocketAddr, UdpSocket},
     sync::{
         Arc, Mutex,
-        atomic::{AtomicU16, Ordering},
+        atomic::{AtomicU16, AtomicUsize, Ordering},
     },
     time::Duration,
 };
 
 use seam_core::{
     Act, Agent, AgentName, ComputerId, Effect, Field, Look, Monitor, Obstacle, Permission,
-    Permissions, Presence, Screenshot, Seen,
+    Permissions, Presence, RealAct, Screenshot, Seen, USUAL_IDLE_TIME,
 };
 use seam_net::{
     Answering, Network, PairingState, RemoteAnswer, RemoteReply, RemoteRequest, Settings,
@@ -29,13 +29,15 @@ type Allowed = Arc<Mutex<Permissions>>;
 
 struct Pretend(Allowed);
 
+static REAL_INPUTS_THAT_HAPPENED: AtomicUsize = AtomicUsize::new(0);
+
 impl ThisComputer for Pretend {
     fn permissions_of(&self, _: ComputerId) -> Permissions {
         self.0.lock().unwrap().clone()
     }
 
     fn presence(&self) -> Presence {
-        Presence::idle_for(Duration::from_secs(42))
+        Presence::new(Duration::from_secs(42), USUAL_IDLE_TIME)
     }
 
     fn look(&self, agent: Agent, look: Look) -> Answering {
@@ -56,11 +58,19 @@ impl ThisComputer for Pretend {
         Box::pin(async { Ok(RemoteReply::Done(Effect::Confirmed).into()) })
     }
 
+    fn use_real_input(&self, _: Agent, _: RealAct, wait: Duration) -> Answering {
+        Box::pin(async move {
+            sleep(wait).await;
+            REAL_INPUTS_THAT_HAPPENED.fetch_add(1, Ordering::SeqCst);
+            Err(Obstacle::PersonActive)
+        })
+    }
+
     fn take_screenshot(&self, monitor: Option<u32>) -> Answering {
         Box::pin(async move {
             match monitor {
                 None => Ok(picture()),
-                Some(_) => Err("there is no\u{1b}[31m such monitor".to_owned()),
+                Some(_) => Err(Obstacle::failed("there is no\u{1b}[31m such monitor")),
             }
         })
     }
@@ -639,6 +649,41 @@ async fn where_the_person_is_active_is_told_only_to_those_who_may_see() {
     assert_eq!(ask().await, refused(Permission::See, "desktop"));
     laptop.allowed.lock().unwrap().insert(Permission::See);
 
-    let presence = Presence::idle_for(Duration::from_secs(42));
+    let presence = Presence::new(Duration::from_secs(42), USUAL_IDLE_TIME);
     assert_eq!(ask().await, Ok(RemoteReply::Presence(presence).into()));
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn real_input_that_nobody_waits_for_any_more_never_happens() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+    let laptop_id = laptop.network.this_computer().1;
+    let request = |wait_seconds| RemoteRequest::UseRealInput {
+        agent: "claude".parse().unwrap(),
+        act: RealAct::Type {
+            text: "too late".to_owned(),
+        },
+        wait_seconds,
+    };
+
+    laptop.allowed.lock().unwrap().insert(Permission::See);
+    assert_eq!(
+        desktop.network.ask(laptop_id, &request(0)).await,
+        refused(Permission::Control, "desktop")
+    );
+    laptop.allowed.lock().unwrap().insert(Permission::Control);
+    let slow = request(2);
+    let gave_up = tokio::time::timeout(
+        Duration::from_millis(500),
+        desktop.network.ask(laptop_id, &slow),
+    );
+    assert!(gave_up.await.is_err());
+    sleep(Duration::from_secs(3)).await;
+    assert_eq!(REAL_INPUTS_THAT_HAPPENED.load(Ordering::SeqCst), 0);
+
+    assert_eq!(
+        desktop.network.ask(laptop_id, &request(0)).await,
+        Err(Obstacle::PersonActive)
+    );
+    assert_eq!(REAL_INPUTS_THAT_HAPPENED.load(Ordering::SeqCst), 1);
 }

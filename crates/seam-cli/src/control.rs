@@ -4,7 +4,7 @@ use anyhow::{Context, bail};
 use clap::{Args, ValueEnum};
 use seam_core::{
     Act, AgentName, ComputerName, Direction, Effect, ElementId, Field, Instance, Look, MouseButton,
-    Seen, Spot, Window, WindowId,
+    Position, Seen, Spot, Window, WindowId,
 };
 use seam_ipc::Computer;
 use serde::Serialize;
@@ -14,15 +14,15 @@ use crate::{app::RunningApp, obstacle::explain};
 #[derive(Args)]
 pub struct Request {
     #[arg(long, value_name = "COMPUTER", help = "The paired computer")]
-    on: String,
+    pub on: String,
     #[arg(
         long,
         env = "SEAM_AGENT",
         help = "Your own name, shown at your cursor. Two agents with one name disturb each other"
     )]
-    agent: AgentName,
+    pub agent: AgentName,
     #[arg(long, help = "Print JSON")]
-    json: bool,
+    pub json: bool,
 }
 
 #[derive(Args)]
@@ -118,18 +118,39 @@ impl Target {
 }
 
 #[derive(Clone, Copy, ValueEnum)]
-enum ButtonName {
+pub enum ButtonName {
     Left,
     Right,
     Middle,
 }
 
 #[derive(Clone, Copy, ValueEnum)]
-enum DirectionName {
+pub enum DirectionName {
     Up,
     Down,
     Left,
     Right,
+}
+
+impl From<ButtonName> for MouseButton {
+    fn from(name: ButtonName) -> Self {
+        match name {
+            ButtonName::Left => Self::Left,
+            ButtonName::Right => Self::Right,
+            ButtonName::Middle => Self::Middle,
+        }
+    }
+}
+
+impl From<DirectionName> for Direction {
+    fn from(name: DirectionName) -> Self {
+        match name {
+            DirectionName::Up => Self::Up,
+            DirectionName::Down => Self::Down,
+            DirectionName::Left => Self::Left,
+            DirectionName::Right => Self::Right,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -202,18 +223,14 @@ pub async fn elements(instance: &Instance, wanted: ElementsOf) -> anyhow::Result
 pub async fn click(instance: &Instance, click: Click) -> anyhow::Result<()> {
     let on = match (click.element, click.at) {
         (Some(element), _) => Spot::Element(element),
-        (None, Some((x, y))) => Spot::Position {
+        (None, Some((x, y))) => Spot::Position(Position {
             monitor: click.monitor,
             x,
             y,
-        },
+        }),
         (None, None) => bail!("say where to click, with --element or --at"),
     };
-    let button = match click.button {
-        ButtonName::Left => MouseButton::Left,
-        ButtonName::Right => MouseButton::Right,
-        ButtonName::Middle => MouseButton::Middle,
-    };
+    let button = click.button.into();
     let is_double = click.double;
     let act = Act::Click {
         on,
@@ -225,16 +242,7 @@ pub async fn click(instance: &Instance, click: Click) -> anyhow::Result<()> {
 
 pub async fn type_text(instance: &Instance, wanted: Type) -> anyhow::Result<()> {
     let into = wanted.target.field()?;
-    let text = match wanted.text {
-        Some(text) => text,
-        None => {
-            let mut text = String::new();
-            std::io::stdin()
-                .read_to_string(&mut text)
-                .context("cannot read the text from standard input")?;
-            text
-        }
-    };
+    let text = text_or_standard_input(wanted.text)?;
     perform(instance, wanted.request, Act::Type { into, text }).await
 }
 
@@ -248,12 +256,7 @@ pub async fn press(instance: &Instance, press: Press) -> anyhow::Result<()> {
 }
 
 pub async fn scroll(instance: &Instance, scroll: Scroll) -> anyhow::Result<()> {
-    let direction = match scroll.direction {
-        DirectionName::Up => Direction::Up,
-        DirectionName::Down => Direction::Down,
-        DirectionName::Left => Direction::Left,
-        DirectionName::Right => Direction::Right,
-    };
+    let direction = scroll.direction.into();
     let act = Act::Scroll {
         within: scroll.target.field()?,
         direction,
@@ -282,11 +285,12 @@ async fn perform(instance: &Instance, request: Request, act: Act) -> anyhow::Res
         Ok(effect) => effect,
         Err(obstacle) => bail!(explain(&name, &obstacle)),
     };
-    if request.json {
-        let done = Done {
-            computer: name,
-            effect,
-        };
+    tell(name, effect, request.json)
+}
+
+pub fn tell(computer: ComputerName, effect: Effect, json: bool) -> anyhow::Result<()> {
+    if json {
+        let done = Done { computer, effect };
         println!("{}", serde_json::to_string_pretty(&done)?);
     } else {
         println!(
@@ -300,7 +304,18 @@ async fn perform(instance: &Instance, request: Request, act: Act) -> anyhow::Res
     Ok(())
 }
 
-fn position(text: &str) -> Result<(u32, u32), String> {
+pub fn text_or_standard_input(text: Option<String>) -> anyhow::Result<String> {
+    if let Some(text) = text {
+        return Ok(text);
+    }
+    let mut text = String::new();
+    std::io::stdin()
+        .read_to_string(&mut text)
+        .context("cannot read the text from standard input")?;
+    Ok(text)
+}
+
+pub fn position(text: &str) -> Result<(u32, u32), String> {
     let wrong = || "a position is written as X,Y, such as 300,200".to_owned();
     let (x, y) = text.split_once(',').ok_or_else(wrong)?;
     let number = |text: &str| text.trim().parse().map_err(|_| wrong());

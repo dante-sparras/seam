@@ -3,7 +3,7 @@ use std::{fmt, str::FromStr};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{ComputerId, ComputerName, InvalidName};
+use crate::{ComputerId, ComputerName, InvalidName, Position};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct AgentName(ComputerName);
@@ -118,7 +118,7 @@ pub enum Seen {
 #[serde(rename_all = "snake_case")]
 pub enum Spot {
     Element(ElementId),
-    Position { monitor: u32, x: u32, y: u32 },
+    Position(Position),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

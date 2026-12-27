@@ -19,4 +19,5 @@ windows = { workspace = true, features = [
   "Win32_Foundation",
   "Win32_UI_WindowsAndMessaging",
 ] }
+windows-registry.workspace = true
 windows-service.workspace = true
