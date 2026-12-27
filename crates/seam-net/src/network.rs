@@ -617,7 +617,7 @@ impl Shared {
         mut recv: RecvStream,
     ) -> io::Result<()> {
         let stated = receive_up_to(LONGEST_FROM_A_PAIRED_COMPUTER, &mut recv);
-        let request = timeout(TIME_TO_STATE_A_REQUEST, stated).await??;
+        let request: RemoteRequest = timeout(TIME_TO_STATE_A_REQUEST, stated).await??;
         let place = Arc::clone(
             self.state()
                 .places
@@ -626,6 +626,7 @@ impl Shared {
         );
         let (outcome, payload) = match place.try_acquire() {
             Ok(_place) => self.outcome_of(from, request).await,
+            Err(_) if request.is_short() => self.outcome_of(from, request).await,
             Err(_) => failed("too many requests at once"),
         };
         let answer = async {

@@ -6,6 +6,8 @@ use serde::Serialize;
 
 use crate::{app::RunningApp, obstacle::explain, permissions};
 
+const SAME_MOMENT: Duration = Duration::from_secs(1);
+
 #[derive(Serialize)]
 struct Listed {
     this_computer: ThisComputer,
@@ -16,7 +18,7 @@ struct Listed {
 struct ThisComputer {
     id: ComputerId,
     name: ComputerName,
-    has_shared_pointer: bool,
+    has_shared_pointer: Option<bool>,
     person: Person,
 }
 
@@ -49,21 +51,12 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
             .find(|(other, _)| *other == id)
             .map_or(Err(Obstacle::NoAnswer), |(_, presence)| presence.clone())
     };
-    let known = elsewhere
-        .iter()
-        .filter_map(|(_, presence)| presence.as_ref().ok());
-    let is_home_here = known.copied().all(|there| here <= there);
-    let home = elsewhere
-        .iter()
-        .filter_map(|(id, presence)| Some((presence.as_ref().ok()?, *id)))
-        .min()
-        .filter(|_| !is_home_here)
-        .map(|(_, id)| id);
+    let home = home_computer(id, here, &elsewhere);
 
     let describe = |computer: Computer| {
         let presence = presence_on(computer.id);
         Paired {
-            has_shared_pointer: presence.is_ok().then_some(home == Some(computer.id)),
+            has_shared_pointer: home.map(|home| home == computer.id),
             person: match presence {
                 Ok(presence) => Person::from(presence),
                 Err(obstacle) => Person::Unknown {
@@ -80,7 +73,7 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
         this_computer: ThisComputer {
             id,
             name,
-            has_shared_pointer: is_home_here,
+            has_shared_pointer: home.map(|home| home == id),
             person: here.into(),
         },
         paired: computers.into_iter().map(describe).collect(),
@@ -93,13 +86,35 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
     Ok(())
 }
 
+fn home_computer(
+    this_computer: ComputerId,
+    here: Presence,
+    elsewhere: &[(ComputerId, Result<Presence, Obstacle>)],
+) -> Option<ComputerId> {
+    let known = elsewhere
+        .iter()
+        .filter_map(|(id, presence)| Some((*presence.as_ref().ok()?, *id)));
+    let (last, home) = match known.min() {
+        Some((there, id)) if there.idle() + SAME_MOMENT < here.idle() => (there, id),
+        _ => (here, this_computer),
+    };
+    let are_all_known = elsewhere.iter().all(|(_, presence)| presence.is_ok());
+    (last.is_active() || are_all_known).then_some(home)
+}
+
 fn print(
     Listed {
         this_computer,
         paired,
     }: &Listed,
 ) {
-    let pointer = |has_it: bool| if has_it { ", has the pointer" } else { "" };
+    let pointer = |has_it: Option<bool>| {
+        if has_it == Some(true) {
+            ", has the shared pointer"
+        } else {
+            ""
+        }
+    };
     println!(
         "{}, this computer: {}{}",
         this_computer.name,
@@ -120,7 +135,7 @@ fn print(
             computer.name,
             permissions::in_words(&computer.may),
             computer.person,
-            pointer(computer.has_shared_pointer == Some(true))
+            pointer(computer.has_shared_pointer)
         );
     }
 }
@@ -166,6 +181,39 @@ fn in_words(time: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const HERE: ComputerId = ComputerId::from_bytes([1; 32]);
+    const LAPTOP: ComputerId = ComputerId::from_bytes([2; 32]);
+    const TABLET: ComputerId = ComputerId::from_bytes([3; 32]);
+
+    fn idle(seconds: u64) -> Presence {
+        Presence::idle_for(Duration::from_secs(seconds))
+    }
+
+    #[test]
+    fn the_computer_used_last_is_the_home_computer() {
+        let elsewhere = [(LAPTOP, Ok(idle(60))), (TABLET, Ok(idle(600)))];
+
+        assert_eq!(home_computer(HERE, idle(3_600), &elsewhere), Some(LAPTOP));
+        assert_eq!(home_computer(HERE, idle(5), &elsewhere), Some(HERE));
+    }
+
+    #[test]
+    fn input_that_reaches_two_computers_at_once_counts_here() {
+        let elsewhere = [(LAPTOP, Ok(idle(0)))];
+
+        assert_eq!(home_computer(HERE, idle(1), &elsewhere), Some(HERE));
+    }
+
+    #[test]
+    fn with_an_unknown_computer_only_an_active_person_settles_it() {
+        let elsewhere = [(LAPTOP, Ok(idle(60))), (TABLET, Err(Obstacle::NoAnswer))];
+        assert_eq!(home_computer(HERE, idle(3_600), &elsewhere), None);
+        assert_eq!(home_computer(HERE, idle(0), &elsewhere), Some(HERE));
+
+        let elsewhere = [(LAPTOP, Ok(idle(0))), (TABLET, Err(Obstacle::NoAnswer))];
+        assert_eq!(home_computer(HERE, idle(3_600), &elsewhere), Some(LAPTOP));
+    }
 
     #[test]
     fn a_time_is_told_in_its_largest_unit() {

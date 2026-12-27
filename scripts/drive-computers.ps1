@@ -32,7 +32,7 @@ try {
     $other = (Get-List).paired[0]
     Assert-Equal 'unknown' $other.person.state 'person on a computer that does not allow see'
     Assert-Equal $true ($other.person.problem -match "seam allow `"$desktop`" see") 'problem saying what to run'
-    Assert-Equal $null $other.has_shared_pointer 'pointer on a computer that does not allow see'
+    Assert-Equal $false ($other.has_shared_pointer -eq $true) 'pointer on a computer that does not allow see'
 
     if ($isAdministrator -and $env:CI) {
         cargo test --quiet -p seam-input --test listening -- --ignored
@@ -40,7 +40,12 @@ try {
 
         Initialize-Question
         & $service install --instance $laptop
-        $null = Invoke-Allow $desktop $laptop @('see') $true
+        $null = Invoke-Allow $desktop $laptop @('see', 'control') $true
+        & (Join-Path $PSScriptRoot 'fetch-cua-driver.ps1') -To (Join-Path $programs 'cua-driver')
+        $title = "Seam test $PID"
+        $report = Join-Path ([IO.Path]::GetTempPath()) "seam-drive-$PID.json"
+        $null = Start-Program 'pwsh' @('-NoProfile', '-File', "`"$(Join-Path $PSScriptRoot 'test-window.ps1')`"", '-Title', "`"$title`"", '-Report', "`"$report`"")
+        Wait-Until 'test window open' { Test-Path -LiteralPath $report } -Seconds 20
         Wait-Until 'person idle on both computers' {
             $list = Get-List
             $list.this_computer.person.state -eq 'idle' -and $list.paired[0].person.state -eq 'idle'
@@ -48,12 +53,20 @@ try {
         [Seam.Display]::TouchMouse($markOfAnAgent)
         Start-Sleep -Milliseconds 500
         Assert-Equal 'idle' (Get-List).paired[0].person.state 'person after an agent used the mouse'
+        $agent = @('--on', $laptop, '--agent', 'Claude', '--instance', $desktop)
+        $window = (& $seam windows @agent --json | ConvertFrom-Json).windows | Where-Object title -EQ $title
+        $save = [regex]::Match(((& $seam elements @agent --window $window.id) -match '"Save"')[0], '\[(s[0-9a-f]+:\d+)\]').Groups[1].Value
+        foreach ($way in @(@('--button', 'left'), @('--button', 'right'), @('--double'))) {
+            $null = & $seam click @agent --element $save @way
+        }
+        Start-Sleep -Milliseconds 600
+        Assert-Equal 'idle' (Get-List).paired[0].person.state 'person after an agent clicked in the background'
         [Seam.Display]::TouchMouse(0)
         Wait-Until 'person active after using the mouse' { (Get-List).paired[0].person.state -eq 'active' } -Seconds 2
         $lines = @(& $seam computers --instance $desktop)
         Assert-Equal $true ($lines[0] -match "^$desktop, this computer: person active") 'line of this computer'
         Assert-Equal $true ($lines[1] -match "^${laptop}: connected, may do nothing to this computer, person active") 'line of the laptop'
-        Assert-Equal 1 @($lines -match 'has the pointer').Count 'computers with the pointer'
+        Assert-Equal 1 @($lines -match 'has the shared pointer').Count 'computers with the pointer'
     }
     else { Write-Output 'skip  a person coming and going, because only CI has nobody at the computer' }
 
@@ -63,6 +76,7 @@ try {
 finally {
     Stop-Started
     Remove-AppData $copies
+    if (Test-Path Variable:report) { Remove-Item -LiteralPath $report -ErrorAction SilentlyContinue }
     if ($isAdministrator) { & $service uninstall --instance $laptop }
 }
 exit 0

@@ -1,81 +1,55 @@
 use std::{
     io,
-    sync::{
-        Arc,
-        atomic::{AtomicU64, Ordering},
-    },
-    time::Duration,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
 };
 
 use seam_core::Presence;
 
-use crate::raw_input::{Source, last_input_in_this_session, listen, now};
+use crate::{
+    ledger::{Ledger, Source},
+    raw_input::{Listener, last_input_in_this_session, listen, now},
+};
 
-const TIME_TO_HEAR_OF_INPUT: u64 = 300;
-const SAME_INPUT: u64 = 100;
+#[derive(Clone)]
+pub struct PersonWatch(Arc<Mutex<Ledger>>);
 
-pub struct PersonWatch(Arc<Heard>);
-
-struct Heard {
-    from_the_person: AtomicU64,
-    from_anyone: AtomicU64,
-}
+pub struct AgentActing(PersonWatch);
 
 impl PersonWatch {
     pub fn start() -> io::Result<Self> {
-        let before = last_input_in_this_session();
-        let heard = Arc::new(Heard {
-            from_the_person: AtomicU64::new(before),
-            from_anyone: AtomicU64::new(before),
-        });
-        let listener = Arc::clone(&heard);
-        listen(move |source| {
-            let now = now();
-            listener.from_anyone.fetch_max(now, Ordering::Relaxed);
-            if source == Source::Person {
-                listener.from_the_person.fetch_max(now, Ordering::Relaxed);
-            }
-        })?;
-        Ok(Self(heard))
+        let ledger = Ledger::starting_at(last_input_in_this_session());
+        let watch = Self(Arc::new(Mutex::new(ledger)));
+        listen(watch.clone())?;
+        Ok(watch)
     }
 
     pub fn presence(&self) -> Presence {
-        let now = now();
-        let last = last_input_of_the_person(
-            self.0.from_the_person.load(Ordering::Relaxed),
-            self.0.from_anyone.load(Ordering::Relaxed),
-            last_input_in_this_session(),
-            now,
-        );
-        Presence::idle_for(Duration::from_millis(now.saturating_sub(last)))
+        Presence::idle_for(self.ledger().idle(now()))
+    }
+
+    pub fn an_agent_acts(&self) -> AgentActing {
+        self.ledger().act_starts();
+        AgentActing(self.clone())
+    }
+
+    fn ledger(&self) -> MutexGuard<'_, Ledger> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
-fn last_input_of_the_person(person: u64, anyone: u64, session: u64, now: u64) -> u64 {
-    let would_have_been_heard = session + TIME_TO_HEAR_OF_INPUT < now;
-    let was_heard = session <= anyone + SAME_INPUT;
-    if would_have_been_heard && !was_heard {
-        return person.max(session);
+impl Listener for PersonWatch {
+    fn hear(&self, source: Source) {
+        self.ledger().hear(source, now());
     }
-    person
+
+    fn check(&self) {
+        self.ledger()
+            .windows_counted(last_input_in_this_session(), now());
+    }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn input_that_only_windows_saw_counts_as_the_person() {
-        assert_eq!(last_input_of_the_person(1_000, 1_000, 9_000, 10_000), 9_000);
-    }
-
-    #[test]
-    fn input_of_an_agent_does_not_count() {
-        assert_eq!(last_input_of_the_person(1_000, 9_000, 9_000, 10_000), 1_000);
-    }
-
-    #[test]
-    fn input_that_is_still_on_its_way_is_not_blamed_on_the_person() {
-        assert_eq!(last_input_of_the_person(1_000, 1_000, 9_900, 10_000), 1_000);
+impl Drop for AgentActing {
+    fn drop(&mut self) {
+        self.0.ledger().act_ends(now());
     }
 }

@@ -27,6 +27,10 @@ impl RemoteRequest {
         }
     }
 
+    pub(crate) fn is_short(&self) -> bool {
+        matches!(self, Self::Check { .. } | Self::Presence)
+    }
+
     pub(crate) fn time_to_answer(&self) -> Duration {
         match self {
             Self::Check { .. } | Self::Presence => LONGEST_SHORT_REQUEST - TIME_ON_THE_WAY,

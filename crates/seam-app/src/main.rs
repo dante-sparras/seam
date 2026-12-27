@@ -55,7 +55,7 @@ async fn main() -> anyhow::Result<()> {
     let endpoint = Endpoint::app(&instance, &current_account()?);
     let listener =
         Listener::bind(&endpoint).with_context(|| format!("cannot start instance {instance}"))?;
-    let person = Arc::new(PersonWatch::start()?);
+    let person = PersonWatch::start()?;
     let network = Arc::new(Network::start(Settings {
         folder: data_folder(&instance)?,
         name,
@@ -67,14 +67,14 @@ async fn main() -> anyhow::Result<()> {
                 home: data_folder(&instance)?,
                 patience: PATIENCE_WITH_CUA_DRIVER,
             })),
-            person: Arc::clone(&person),
+            person: person.clone(),
         }),
     })?);
     listener
         .serve(move |request| {
             let network = Arc::clone(&network);
-            let here = person.presence();
-            async move { answer(&network, here, request).await }
+            let person = person.clone();
+            async move { answer(&network, &person, request).await }
         })
         .await?;
     Ok(())
@@ -85,7 +85,11 @@ fn data_folder(instance: &Instance) -> anyhow::Result<PathBuf> {
     Ok(PathBuf::from(local).join("Seam").join(instance.to_string()))
 }
 
-async fn answer(network: &Arc<Network>, here: Presence, request: AppRequest) -> Answered<AppReply> {
+async fn answer(
+    network: &Arc<Network>,
+    person: &PersonWatch,
+    request: AppRequest,
+) -> Answered<AppReply> {
     let reply = match request {
         AppRequest::Status => AppReply::Status(Status::of_this_process(env!("CARGO_PKG_VERSION"))),
         AppRequest::ThisComputer => {
@@ -95,10 +99,11 @@ async fn answer(network: &Arc<Network>, here: Presence, request: AppRequest) -> 
                 id,
             }
         }
-        AppRequest::Whereabouts => AppReply::Whereabouts(Whereabouts {
-            here,
-            elsewhere: presence_elsewhere(network).await,
-        }),
+        AppRequest::Whereabouts => {
+            let elsewhere = presence_elsewhere(network).await;
+            let here = person.presence();
+            AppReply::Whereabouts(Whereabouts { here, elsewhere })
+        }
         AppRequest::Computers => {
             let computers = network.computers().into_iter().map(describe_computer);
             AppReply::Computers(computers.collect())

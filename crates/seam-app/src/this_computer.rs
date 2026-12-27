@@ -9,7 +9,7 @@ use seam_screen::{Picture, take_picture};
 pub struct SignedInComputer {
     pub permissions: PermissionStore,
     pub background: Arc<BackgroundControl>,
-    pub person: Arc<PersonWatch>,
+    pub person: PersonWatch,
 }
 
 impl ThisComputer for SignedInComputer {
@@ -32,7 +32,9 @@ impl ThisComputer for SignedInComputer {
 
     fn act(&self, agent: Agent, act: Act) -> Answering {
         let background = Arc::clone(&self.background);
+        let person = self.person.clone();
         Box::pin(async move {
+            let _acting = person.an_agent_acts();
             let effect = background.act(&agent, act).await;
             effect
                 .map(|effect| RemoteReply::Done(effect).into())
