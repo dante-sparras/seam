@@ -16,7 +16,7 @@ fn main() -> io::Result<()> {
             Some("tools/call") => {
                 let session = call["params"]["arguments"]["session"].to_string();
                 if session.contains("Slow") {
-                    sleep(Duration::from_secs(1));
+                    sleep(Duration::from_secs(5));
                 }
                 let mut done = std::fs::OpenOptions::new()
                     .create(true)

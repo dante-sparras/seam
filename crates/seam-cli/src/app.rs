@@ -1,9 +1,11 @@
 use anyhow::{Context, bail};
 use seam_core::{
-    Act, AgentName, ComputerId, Effect, Instance, Look, Obstacle, Permission, Screenshot, Seen,
+    Act, AgentName, ComputerId, ComputerName, Effect, Instance, Look, Obstacle, Permission,
+    Screenshot, Seen,
 };
 use seam_ipc::{
-    Answer, App, AppReply, AppRequest, Computer, Endpoint, Pairing, ask, current_account,
+    Answer, App, AppReply, AppRequest, Computer, Endpoint, Pairing, Whereabouts, ask,
+    current_account,
 };
 
 const UNREACHABLE: &str = "cannot reach the Seam app on this computer";
@@ -18,6 +20,20 @@ impl RunningApp {
     pub async fn computers(&self) -> anyhow::Result<Vec<Computer>> {
         match self.ask(&AppRequest::Computers).await? {
             AppReply::Computers(computers) => Ok(computers),
+            other => bail!("the app gave an unexpected answer: {other:?}"),
+        }
+    }
+
+    pub async fn this_computer(&self) -> anyhow::Result<(ComputerName, ComputerId)> {
+        match self.ask(&AppRequest::ThisComputer).await? {
+            AppReply::ThisComputer { name, id } => Ok((name, id)),
+            other => bail!("the app gave an unexpected answer: {other:?}"),
+        }
+    }
+
+    pub async fn whereabouts(&self) -> anyhow::Result<Whereabouts> {
+        match self.ask(&AppRequest::Whereabouts).await? {
+            AppReply::Whereabouts(whereabouts) => Ok(whereabouts),
             other => bail!("the app gave an unexpected answer: {other:?}"),
         }
     }

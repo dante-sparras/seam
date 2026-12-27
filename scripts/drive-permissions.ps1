@@ -42,7 +42,7 @@ try {
         $refusal = (& $seam check $laptop $permission --instance $desktop 2>&1) -join ' '
         Assert-Equal "$laptop does not let this computer $($deeds[$permission]). To allow it, run this on ${laptop}: seam allow `"$desktop`" $permission" $refusal "refusal of $permission"
     }
-    Assert-Equal "${desktop}: connected, may do nothing to this computer" (& $seam computers --instance $laptop) 'list on the laptop'
+    Assert-Equal "${desktop}: connected, may do nothing to this computer, person unknown" (& $seam computers --instance $laptop | Select-Object -Last 1) 'list on the laptop'
 
     $unknown = (& $seam check nobody see --instance $desktop 2>&1) -join ' '
     Assert-Equal 1 $LASTEXITCODE 'exit code for an unknown computer'
@@ -88,7 +88,7 @@ try {
         Write-Output 'skip  a normal user being refused, because this is an administrator'
     }
     else {
-        $desktopId = (& $seam computers --json --instance $laptop | ConvertFrom-Json)[0].id
+        $desktopId = (& $seam computers --json --instance $laptop | ConvertFrom-Json).paired[0].id
         $output = (& $service allow --instance $laptop --computer $desktopId --name $desktop see 2>&1) -join ' '
         Assert-Equal 1 $LASTEXITCODE 'exit code of a change by a normal user'
         Assert-Equal $true ($output -match 'Run this as an administrator') 'reason a normal user is given'

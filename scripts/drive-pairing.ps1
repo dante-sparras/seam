@@ -26,7 +26,7 @@ try {
     foreach ($copy in $copies) { $ports[$copy] = Get-FreePort }
     $desktopApp = Start-App $desktop
     $laptopApp = Start-App $laptop
-    Assert-Equal 'No computers are paired. To pair one, run: seam pair' (& $seam computers --instance $desktop) 'list before pairing'
+    Assert-Equal 'No computers are paired. To pair one, run: seam pair' (& $seam computers --instance $desktop | Select-Object -Last 1) 'list before pairing'
 
     $waiting = Start-Pair $laptop @('--json')
     Assert-Equal $laptop (Read-Step $waiting 'waiting').as_name 'name to pair with'
@@ -44,7 +44,7 @@ try {
     Assert-Equal 0 (Wait-Exit $waiting) 'exit code on the laptop'
     Wait-Until 'desktop connected to the laptop' { (Get-Connections $desktop) -eq "$laptop=True" }
     Wait-Until 'laptop connected to the desktop' { (Get-Connections $laptop) -eq "$desktop=True" }
-    Assert-Equal "${laptop}: connected, may do nothing to this computer" (& $seam computers --instance $desktop) 'list after pairing'
+    Assert-Equal "${laptop}: connected, may do nothing to this computer, person unknown" (& $seam computers --instance $desktop | Select-Object -Last 1) 'list after pairing'
 
     Stop-Process -InputObject $laptopApp
     $laptopApp.WaitForExit()
@@ -84,7 +84,7 @@ try {
     Assert-Equal "$laptop=True" (Get-Connections $desktop) 'computers paired with the desktop'
     Assert-Equal '' (Get-Connections $stranger) 'computers paired with the stranger'
 
-    $desktopId = (& $seam computers --json --instance $laptop | ConvertFrom-Json)[0].id
+    $desktopId = (& $seam computers --json --instance $laptop | ConvertFrom-Json).paired[0].id
     Stop-Process -InputObject $strangerApp
     $strangerApp.WaitForExit()
     $claim = ConvertTo-Json -AsArray @{ id = $desktopId; name = $desktop; addresses = @("127.0.0.1:$($ports[$desktop])") }

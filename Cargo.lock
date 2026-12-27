@@ -696,6 +696,7 @@ dependencies = [
  "clap",
  "seam-control",
  "seam-core",
+ "seam-input",
  "seam-ipc",
  "seam-net",
  "seam-screen",
@@ -739,6 +740,14 @@ dependencies = [
  "thiserror",
  "windows",
  "windows-registry",
+]
+
+[[package]]
+name = "seam-input"
+version = "0.1.0"
+dependencies = [
+ "seam-core",
+ "windows",
 ]
 
 [[package]]

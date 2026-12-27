@@ -105,6 +105,14 @@ namespace Seam
             SetCursorPos(x, y);
         }
 
+        [DllImport("user32")] static extern void mouse_event(uint flags, int x, int y, uint data, UIntPtr extra);
+
+        public static void TouchMouse(uint mark)
+        {
+            const uint Move = 1;
+            mouse_event(Move, 0, 0, 0, (UIntPtr)mark);
+        }
+
         [StructLayout(LayoutKind.Sequential)] struct Edges { public int Left, Top, Right, Bottom; }
         [DllImport("user32")] static extern bool GetWindowRect(IntPtr window, out Edges edges);
 

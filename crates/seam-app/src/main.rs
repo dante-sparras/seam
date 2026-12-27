@@ -5,9 +5,11 @@ use std::{net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 use anyhow::Context;
 use clap::Parser;
 use seam_control::{BackgroundControl, CuaSettings};
-use seam_core::{ComputerName, Instance, Obstacle, PermissionStore};
+use seam_core::{ComputerId, ComputerName, Instance, Obstacle, PermissionStore, Presence};
+use seam_input::PersonWatch;
 use seam_ipc::{
-    Answered, AppReply, AppRequest, Computer, Endpoint, Listener, Pairing, Status, current_account,
+    Answered, AppReply, AppRequest, Computer, Endpoint, Listener, Pairing, Status, Whereabouts,
+    current_account,
 };
 use seam_net::{
     DEFAULT_PORT, Network, PairedComputer, PairingState, RemoteAnswer, RemoteReply, RemoteRequest,
@@ -15,6 +17,7 @@ use seam_net::{
 };
 
 use this_computer::SignedInComputer;
+use tokio::task::JoinSet;
 
 const PATIENCE_WITH_CUA_DRIVER: Duration = Duration::from_secs(12);
 
@@ -52,6 +55,7 @@ async fn main() -> anyhow::Result<()> {
     let endpoint = Endpoint::app(&instance, &current_account()?);
     let listener =
         Listener::bind(&endpoint).with_context(|| format!("cannot start instance {instance}"))?;
+    let person = PersonWatch::start()?;
     let network = Arc::new(Network::start(Settings {
         folder: data_folder(&instance)?,
         name,
@@ -63,12 +67,14 @@ async fn main() -> anyhow::Result<()> {
                 home: data_folder(&instance)?,
                 patience: PATIENCE_WITH_CUA_DRIVER,
             })),
+            person: person.clone(),
         }),
     })?);
     listener
         .serve(move |request| {
             let network = Arc::clone(&network);
-            async move { answer(&network, request).await }
+            let person = person.clone();
+            async move { answer(&network, &person, request).await }
         })
         .await?;
     Ok(())
@@ -79,7 +85,11 @@ fn data_folder(instance: &Instance) -> anyhow::Result<PathBuf> {
     Ok(PathBuf::from(local).join("Seam").join(instance.to_string()))
 }
 
-async fn answer(network: &Network, request: AppRequest) -> Answered<AppReply> {
+async fn answer(
+    network: &Arc<Network>,
+    person: &PersonWatch,
+    request: AppRequest,
+) -> Answered<AppReply> {
     let reply = match request {
         AppRequest::Status => AppReply::Status(Status::of_this_process(env!("CARGO_PKG_VERSION"))),
         AppRequest::ThisComputer => {
@@ -88,6 +98,11 @@ async fn answer(network: &Network, request: AppRequest) -> Answered<AppReply> {
                 name: name.clone(),
                 id,
             }
+        }
+        AppRequest::Whereabouts => {
+            let elsewhere = presence_elsewhere(network).await;
+            let here = person.presence();
+            AppReply::Whereabouts(Whereabouts { here, elsewhere })
         }
         AppRequest::Computers => {
             let computers = network.computers().into_iter().map(describe_computer);
@@ -165,6 +180,28 @@ async fn answer(network: &Network, request: AppRequest) -> Answered<AppReply> {
 
 fn pairing_on(network: &Network) -> AppReply {
     AppReply::Pairing(describe_pairing(network.pairing()))
+}
+
+async fn presence_elsewhere(
+    network: &Arc<Network>,
+) -> Vec<(ComputerId, Result<Presence, Obstacle>)> {
+    let mut questions = JoinSet::new();
+    for computer in network.computers() {
+        let network = Arc::clone(network);
+        questions.spawn(async move {
+            let answer = network.ask(computer.id, &RemoteRequest::Presence).await;
+            let presence = match answer {
+                Ok(RemoteAnswer {
+                    reply: RemoteReply::Presence(presence),
+                    ..
+                }) => Ok(presence),
+                Ok(_) => Err(Obstacle::NoAnswer),
+                Err(obstacle) => Err(obstacle),
+            };
+            (computer.id, presence)
+        });
+    }
+    questions.join_all().await
 }
 
 fn describe_computer(computer: PairedComputer) -> Computer {

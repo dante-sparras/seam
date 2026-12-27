@@ -12,6 +12,7 @@ publish = false
 [workspace.dependencies]
 seam-control = { path = "crates/seam-control" }
 seam-core = { path = "crates/seam-core" }
+seam-input = { path = "crates/seam-input" }
 seam-ipc = { path = "crates/seam-ipc" }
 seam-net = { path = "crates/seam-net" }
 seam-screen = { path = "crates/seam-screen" }

@@ -34,7 +34,7 @@ use crate::{
     identity::Identity,
     links::{Link, Links, Run},
     pairing::{ChannelBinding, Meeting, propose, respond},
-    remote::{RemoteAnswer, RemoteReply, RemoteRequest, ThisComputer},
+    remote::{RemoteAnswer, RemoteReply, RemoteRequest, TIME_ON_THE_WAY, ThisComputer},
     secure::{Proven, Purpose, SecureEndpoint, prove},
     trust::{Trusted, TrustedComputers},
 };
@@ -48,7 +48,6 @@ const TIME_TO_GREET: Duration = Duration::from_secs(5);
 const TIME_TO_FIND: Duration = Duration::from_secs(4);
 const TIME_TO_SAY_GOODBYE: Duration = Duration::from_secs(2);
 const TIME_TO_STATE_A_REQUEST: Duration = Duration::from_secs(5);
-const TIME_ON_THE_WAY: Duration = Duration::from_secs(1);
 const TIME_TO_TRANSFER: Duration = Duration::from_secs(120);
 const REQUESTS_AT_ONCE_FROM_ONE_COMPUTER: usize = 4;
 const PAUSE_BETWEEN_DIALS: Duration = Duration::from_secs(2);
@@ -618,7 +617,7 @@ impl Shared {
         mut recv: RecvStream,
     ) -> io::Result<()> {
         let stated = receive_up_to(LONGEST_FROM_A_PAIRED_COMPUTER, &mut recv);
-        let request = timeout(TIME_TO_STATE_A_REQUEST, stated).await??;
+        let request: RemoteRequest = timeout(TIME_TO_STATE_A_REQUEST, stated).await??;
         let place = Arc::clone(
             self.state()
                 .places
@@ -627,6 +626,7 @@ impl Shared {
         );
         let (outcome, payload) = match place.try_acquire() {
             Ok(_place) => self.outcome_of(from, request).await,
+            Err(_) if request.is_short() => self.outcome_of(from, request).await,
             Err(_) => failed("too many requests at once"),
         };
         let answer = async {
@@ -660,6 +660,10 @@ impl Shared {
         let answering = match request {
             RemoteRequest::Check { .. } => {
                 return (Outcome::Reply(RemoteReply::Allowed), Vec::new());
+            }
+            RemoteRequest::Presence => {
+                let presence = self.this_computer.presence();
+                return (Outcome::Reply(RemoteReply::Presence(presence)), Vec::new());
             }
             RemoteRequest::Screenshot { monitor } => self.this_computer.take_screenshot(monitor),
             RemoteRequest::Look { agent, look } => {

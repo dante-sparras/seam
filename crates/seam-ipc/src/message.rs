@@ -1,8 +1,8 @@
 use std::{io, time::Duration};
 
 use seam_core::{
-    Act, AgentName, ComputerId, ComputerName, Effect, LONGEST_REQUEST, Look, Obstacle, Permission,
-    Permissions, Screenshot, Seen,
+    Act, AgentName, ComputerId, ComputerName, Effect, LONGEST_REQUEST, LONGEST_SHORT_REQUEST, Look,
+    Obstacle, Permission, Permissions, Presence, Screenshot, Seen,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -30,6 +30,9 @@ impl Program for App {
             AppRequest::Screenshot { .. } | AppRequest::Look { .. } | AppRequest::Act { .. } => {
                 LONGEST_REQUEST
             }
+            AppRequest::Check { .. } | AppRequest::Whereabouts => {
+                LONGEST_SHORT_REQUEST + Duration::from_secs(2)
+            }
             _ => Duration::from_secs(3),
         }
     }
@@ -48,6 +51,7 @@ impl Program for Service {
 pub enum AppRequest {
     Status,
     ThisComputer,
+    Whereabouts,
     Computers,
     WaitToPair,
     PairWith {
@@ -84,6 +88,7 @@ pub enum AppReply {
     Status(Status),
     ThisComputer { name: ComputerName, id: ComputerId },
     Computers(Vec<Computer>),
+    Whereabouts(Whereabouts),
     Pairing(Pairing),
     Check(Result<(), Obstacle>),
     Screenshot(Result<Screenshot, Obstacle>),
@@ -109,6 +114,12 @@ pub struct Computer {
     pub name: ComputerName,
     pub connected: bool,
     pub may: Permissions,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Whereabouts {
+    pub here: Presence,
+    pub elsewhere: Vec<(ComputerId, Result<Presence, Obstacle>)>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

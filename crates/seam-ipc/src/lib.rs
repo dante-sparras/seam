@@ -8,7 +8,7 @@ pub use client::{Answer, AskError, ask};
 pub use endpoint::Endpoint;
 pub use message::{
     Answered, App, AppReply, AppRequest, Computer, Pairing, Program, Service, ServiceReply,
-    ServiceRequest, Status,
+    ServiceRequest, Status, Whereabouts,
 };
 pub use server::{BindError, Listener};
 pub use win32::{Account, current_account};

@@ -11,7 +11,7 @@ use std::{
 
 use seam_core::{
     Act, Agent, AgentName, ComputerId, Effect, Field, Look, Monitor, Obstacle, Permission,
-    Permissions, Screenshot, Seen,
+    Permissions, Presence, Screenshot, Seen,
 };
 use seam_net::{
     Answering, Network, PairingState, RemoteAnswer, RemoteReply, RemoteRequest, Settings,
@@ -32,6 +32,10 @@ struct Pretend(Allowed);
 impl ThisComputer for Pretend {
     fn permissions_of(&self, _: ComputerId) -> Permissions {
         self.0.lock().unwrap().clone()
+    }
+
+    fn presence(&self) -> Presence {
+        Presence::idle_for(Duration::from_secs(42))
     }
 
     fn look(&self, agent: Agent, look: Look) -> Answering {
@@ -617,4 +621,24 @@ async fn looking_needs_see_and_acting_needs_control() {
             reason: "the answer is too large to send".to_owned()
         })
     );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn where_the_person_is_active_is_told_only_to_those_who_may_see() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+    let laptop_id = laptop.network.this_computer().1;
+    let ask = async || {
+        desktop
+            .network
+            .ask(laptop_id, &RemoteRequest::Presence)
+            .await
+    };
+
+    laptop.allowed.lock().unwrap().insert(Permission::Control);
+    assert_eq!(ask().await, refused(Permission::See, "desktop"));
+    laptop.allowed.lock().unwrap().insert(Permission::See);
+
+    let presence = Presence::idle_for(Duration::from_secs(42));
+    assert_eq!(ask().await, Ok(RemoteReply::Presence(presence).into()));
 }
