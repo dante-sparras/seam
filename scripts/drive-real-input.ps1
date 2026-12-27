@@ -84,8 +84,6 @@ try {
         & $seam real scroll --at (Get-CenterOf 'listHandle') down @onLaptop
         Wait-Until 'list scrolled by the wheel' { (Read-Report $report).firstLine -gt 0 }
 
-        [Seam.Display]::Focus([IntPtr] (Read-Report $report).handle)
-        & $seam real press --wait 10 ctrl+a @onLaptop
         $null = & $seam real click --at (Get-CenterOf 'noteHandle') @onLaptop
         $long = 'abcdefgh' * 500
         $typing = Start-Real @('type', $long)
