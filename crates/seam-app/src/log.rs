@@ -177,7 +177,7 @@ impl From<&RealAct> for Action {
     }
 }
 
-fn place(Position { monitor, x, y }: &Position) -> String {
+fn place(Position { monitor, x, y, .. }: &Position) -> String {
     format!("monitor {monitor} at {x},{y}")
 }
 

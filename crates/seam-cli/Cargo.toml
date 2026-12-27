@@ -30,7 +30,7 @@ seam-core.workspace = true
 seam-ipc.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-tokio.workspace = true
+tokio = { workspace = true, features = ["io-std"] }
 windows = { workspace = true, features = [
   "Win32_Foundation",
   "Win32_System_Registry",

@@ -3,9 +3,11 @@ use std::{fmt, str::FromStr};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::computer::LONGEST_NAME;
 use crate::{ComputerId, ComputerName, InvalidName, Position};
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct AgentName(ComputerName);
 
 impl FromStr for AgentName {
@@ -19,8 +21,24 @@ impl FromStr for AgentName {
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
-#[error("an agent name follows the same rules as a computer name")]
+#[error(
+    "an agent name is 1 to {LONGEST_NAME} letters, digits, spaces, dots, hyphens or underscores, and starts with a letter or digit"
+)]
 pub struct InvalidAgentName;
+
+impl TryFrom<String> for AgentName {
+    type Error = InvalidAgentName;
+
+    fn try_from(name: String) -> Result<Self, Self::Error> {
+        name.parse()
+    }
+}
+
+impl From<AgentName> for String {
+    fn from(name: AgentName) -> Self {
+        name.to_string()
+    }
+}
 
 impl fmt::Display for AgentName {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

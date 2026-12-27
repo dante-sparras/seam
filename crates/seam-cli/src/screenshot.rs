@@ -8,6 +8,8 @@ use serde::Serialize;
 
 use crate::{app::RunningApp, control::Request, obstacle::explain};
 
+const MOST_PIXELS: u64 = 100_000_000;
+
 #[derive(Args)]
 pub struct Wanted {
     #[command(flatten)]
@@ -85,6 +87,40 @@ fn shows(png: &[u8], monitor: Monitor) -> bool {
     png::Decoder::new(Cursor::new(png))
         .read_info()
         .is_ok_and(|reader| {
-            (reader.info().width, reader.info().height) == (monitor.width, monitor.height)
+            let is_plausible = u64::from(monitor.width) * u64::from(monitor.height) <= MOST_PIXELS;
+            is_plausible
+                && (reader.info().width, reader.info().height) == (monitor.width, monitor.height)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EMPTY_CHUNK_OF_PIXELS: [u8; 12] =
+        [0, 0, 0, 0, b'I', b'D', b'A', b'T', 0x35, 0xAF, 0x06, 0x1E];
+
+    fn claims(width: u32, height: u32) -> bool {
+        let mut png = Vec::new();
+        let is_written = png::Encoder::new(&mut png, width, height)
+            .write_header()
+            .is_ok();
+        let end = png.len() - EMPTY_CHUNK_OF_PIXELS.len();
+        png.splice(end..end, EMPTY_CHUNK_OF_PIXELS);
+        let monitor = Monitor {
+            number: 1,
+            left: 0,
+            top: 0,
+            width,
+            height,
+            is_primary: true,
+        };
+        is_written && shows(&png, monitor)
+    }
+
+    #[test]
+    fn a_picture_too_large_for_any_monitor_is_refused_before_it_is_read() {
+        assert!(claims(7680, 4320));
+        assert!(!claims(500_000_000, 1));
+    }
 }

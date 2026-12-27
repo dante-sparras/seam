@@ -3,13 +3,15 @@ use std::{fmt, str::FromStr};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::{Direction, MouseButton};
+use crate::{Direction, Monitor, MouseButton};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Position {
     pub monitor: u32,
     pub x: u32,
     pub y: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub seen_on: Option<Monitor>,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

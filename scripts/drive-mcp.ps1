@@ -73,6 +73,10 @@ try {
     Assert-Refused (Invoke-Tool $agent 'press' ($onLaptop + @{ key = 'a' })) 'either an element or a window' 'key without a place refused'
     Assert-Refused (Invoke-Tool $agent 'click' ($onLaptop + @{ element = 'nonsense' })) 'an element is written as' 'wrong element refused'
     Assert-Refused (Invoke-Tool $agent 'click' ($onLaptop + @{ at = @{ picture = 7; x = 1; y = 1 } })) 'there is no picture 7' 'unknown picture refused'
+    Assert-Refused (Invoke-Tool $agent 'real_type' ($onLaptop + @{ text = 'a'; window = 5 })) 'nothing was done, because real_type has no argument window' 'argument that the tool does not have refused'
+    Assert-Refused (Invoke-Tool $agent 'windows' ($onLaptop + @{ agent = 'Other' })) 'has no argument agent' 'another name than the one of the server refused'
+    Assert-Refused (Invoke-Tool $agent 'real_press' ($onLaptop + @{ keys = 'f24'; wait = 300 })) 'wait is at most 60 seconds' 'too long a wait refused'
+    Assert-Refused (Invoke-Tool $nameless 'windows' ($onLaptop + @{ agent = 'a/b' })) 'an agent name is 1 to 63 letters' 'wrong name explained'
 
     if ($isAdministrator -and $env:CI) {
         & (Join-Path $PSScriptRoot 'fetch-cua-driver.ps1') -To (Join-Path $programs 'cua-driver')
@@ -84,6 +88,7 @@ try {
         $null = Start-Program 'pwsh' @('-NoProfile', '-File', "`"$(Join-Path $PSScriptRoot 'test-window.ps1')`"", '-Title', "`"$title`"", '-Report', "`"$report`"", '-Left', '700', '-Top', '500', '-Seconds', '120')
         Wait-Until 'test window open' { Test-Path -LiteralPath $report } -Seconds 20
         [Seam.Display]::UsePhysicalPixels()
+        [Seam.Display]::Focus([IntPtr] (Read-Report $report).handle)
 
         $windows = (Get-Said (Invoke-Tool $agent 'windows' $onLaptop) | ConvertFrom-Json).windows
         $window = $windows | Where-Object title -EQ $title
@@ -120,6 +125,22 @@ try {
             $last = & $seam log --last 1 --json --instance $laptop | ConvertFrom-Json
             $last.action -eq 'really press keys' -and $last.result -eq 'given up'
         } -Seconds 3
+
+        $leaving = Start-McpClient $client @($seam, 'mcp', '--instance', $desktop, '--agent', 'Leaver')
+        $null = Invoke-Tool $leaving 'computers'
+        [Seam.Display]::TouchMouse(0)
+        $leaving.StandardInput.WriteLine((@{ tool = 'real_press'; arguments = $onLaptop + @{ keys = 'f6'; wait = 30 } } | ConvertTo-Json -Compress))
+        Wait-Until 'call of the leaving client waiting' {
+            $last = & $seam log --last 1 --json --instance $laptop | ConvertFrom-Json
+            $last.agent -eq 'Leaver' -and $last.result -eq 'started'
+        } -Seconds 3
+        Stop-Process -InputObject $leaving
+        Wait-Until 'call ending with its client' {
+            (& $seam log --last 1 --json --instance $laptop | ConvertFrom-Json).result -eq 'given up'
+        } -Seconds 3
+
+        Set-Display 1024 768 100
+        Assert-Refused (Invoke-Tool $agent 'click' ($onLaptop + @{ at = $inPicture })) 'its monitors changed since that picture' 'picture from before the monitors changed refused'
     }
     else { Write-Output 'skip  seeing and controlling, because only CI may take over the screen' }
 

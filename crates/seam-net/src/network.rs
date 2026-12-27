@@ -609,7 +609,7 @@ impl Shared {
         let place = Arc::clone(
             self.state()
                 .places
-                .entry((from, request.ends_with_its_asker()))
+                .entry((from, request.may_wait_for_the_person()))
                 .or_insert_with(|| Arc::new(Semaphore::new(REQUESTS_AT_ONCE_FROM_ONE_COMPUTER))),
         );
         let ends_with_its_asker = request.ends_with_its_asker();

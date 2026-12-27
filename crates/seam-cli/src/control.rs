@@ -238,6 +238,7 @@ pub async fn click(instance: &Instance, click: Click) -> anyhow::Result<()> {
             monitor: click.monitor,
             x,
             y,
+            seen_on: None,
         }),
         (None, None) => bail!("say where to click, with --element or --at"),
     };

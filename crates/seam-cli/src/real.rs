@@ -86,6 +86,7 @@ impl From<Place> for Position {
             monitor,
             x: at.0,
             y: at.1,
+            seen_on: None,
         }
     }
 }

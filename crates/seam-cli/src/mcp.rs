@@ -1,12 +1,20 @@
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::{
+    io,
+    pin::Pin,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    task::{Context, Poll},
+};
 
-use anyhow::{Context, bail};
+use anyhow::{Context as _, bail};
 use base64::{Engine, prelude::BASE64_STANDARD};
 use clap::Args;
 use rmcp::{
     ErrorData, RoleServer, ServerHandler, ServiceExt,
-    handler::server::{tool::ToolCallContext, wrapper::Parameters},
-    model::{CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, IntoContents},
+    handler::server::{router::tool::ToolRouter, tool::ToolCallContext, wrapper::Parameters},
+    model::{
+        CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, IntoContents,
+        JsonObject, Tool,
+    },
     schemars::{self, JsonSchema},
     service::RequestContext,
     tool, tool_handler, tool_router,
@@ -18,7 +26,12 @@ use seam_core::{
 };
 use seam_ipc::Computer;
 use serde::{Deserialize, Serialize};
-use tokio::task::spawn_blocking;
+use serde_json::Value;
+use tokio::{
+    io::{AsyncRead, ReadBuf, Stdin},
+    sync::watch,
+    task::spawn_blocking,
+};
 
 use crate::{
     app::RunningApp,
@@ -29,20 +42,23 @@ use crate::{
     real, screenshot,
 };
 
-const LONGEST_WAIT: u8 = 60;
-const MOST_NOTCHES: u8 = 50;
+const LONGEST_WAIT: u32 = 60;
+const MOST_NOTCHES: u32 = 50;
+const AGENT: &str = "agent";
 
 #[derive(Args)]
 pub struct Options {
     #[arg(
         long,
         env = "SEAM_AGENT",
-        help = "The agent's name. Without it, the agent has to give one in each call"
+        help = "The agent's name, for all its calls. Without it, the agent gives one in each call"
     )]
     agent: Option<AgentName>,
 }
 
 struct Server {
+    tools: ToolRouter<Self>,
+    client_is_gone: watch::Receiver<bool>,
     app: RunningApp,
     agent: Option<AgentName>,
     pictures: Mutex<Pictures>,
@@ -69,8 +85,7 @@ struct Who {
     #[schemars(
         with = "Option<String>",
         description = "Your own name, which the person sees at your cursor and in the log. Use the \
-                       same one each time, and one that no other agent uses. Needed unless this \
-                       server was started with a name"
+                       same one each time, and one that no other agent uses"
     )]
     agent: Option<AgentName>,
 }
@@ -90,8 +105,9 @@ struct WantedPicture {
     #[schemars(description = "The number of the monitor. Without it, the primary one")]
     monitor: Option<u32>,
     #[schemars(
-        description = "Show only this part of an earlier picture, larger. Use it when small things \
-                       are hard to read. It is a new picture of the same place"
+        description = "Take a new picture of only this part of an earlier one. A small part shows \
+                       more detail than the whole monitor, so use it when things are hard to read. \
+                       Give this or a monitor"
     )]
     part: Option<Part>,
 }
@@ -156,8 +172,11 @@ struct Scroll {
     #[serde(flatten)]
     target: Target,
     direction: DirectionName,
-    #[schemars(description = "How many notches of the wheel, from 1 to 50. 3 without it")]
-    amount: Option<u8>,
+    #[schemars(
+        range(min = 1, max = 50),
+        description = "How many notches of the wheel. 3 without it"
+    )]
+    amount: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -165,10 +184,10 @@ struct WhoWaits {
     #[serde(flatten)]
     who: Who,
     #[schemars(
-        description = "How many seconds to wait for the person to be idle, at most 60. Without it, \
-                       fail at once"
+        range(min = 0, max = 60),
+        description = "How many seconds to wait for the person to be idle. Without it, fail at once"
     )]
-    wait: Option<u8>,
+    wait: Option<u32>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -209,22 +228,103 @@ struct RealScroll {
     #[schemars(description = "A position in a picture")]
     at: Point,
     direction: DirectionName,
-    #[schemars(description = "How many notches of the wheel, from 1 to 50. 3 without it")]
-    amount: Option<u8>,
+    #[schemars(
+        range(min = 1, max = 50),
+        description = "How many notches of the wheel. 3 without it"
+    )]
+    amount: Option<u32>,
+}
+
+struct Input {
+    from: Stdin,
+    client_is_gone: watch::Sender<bool>,
+}
+
+impl AsyncRead for Input {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let before = buffer.filled().len();
+        let read = Pin::new(&mut self.from).poll_read(context, buffer);
+        let is_over = match &read {
+            Poll::Pending => false,
+            Poll::Ready(Ok(())) => buffer.filled().len() == before && buffer.remaining() > 0,
+            Poll::Ready(Err(_)) => true,
+        };
+        if is_over {
+            self.client_is_gone.send_replace(true);
+        }
+        read
+    }
 }
 
 pub async fn serve(instance: &Instance, options: Options) -> anyhow::Result<()> {
+    let (gone, client_is_gone) = watch::channel(false);
     let server = Server {
+        tools: tools_for(options.agent.as_ref()),
+        client_is_gone,
         app: RunningApp::of(instance)?,
         agent: options.agent,
         pictures: Mutex::default(),
     };
+    let (from, to) = stdio();
+    let input = Input {
+        from,
+        client_is_gone: gone,
+    };
     let running = server
-        .serve(stdio())
+        .serve((input, to))
         .await
         .context("the program that started this did not speak MCP")?;
     running.waiting().await?;
     Ok(())
+}
+
+fn tools_for(agent: Option<&AgentName>) -> ToolRouter<Server> {
+    let mut tools = Server::tool_router();
+    for tool in tools.map.values_mut() {
+        let schema = Arc::make_mut(&mut tool.attr.input_schema);
+        schema.insert("additionalProperties".to_owned(), false.into());
+        let Some(arguments) = schema.get_mut("properties").and_then(Value::as_object_mut) else {
+            continue;
+        };
+        if agent.is_some() {
+            arguments.remove(AGENT);
+        } else if let Some(name) = arguments.get_mut(AGENT) {
+            name["type"] = "string".into();
+            if let Some(required) = schema.get_mut("required").and_then(Value::as_array_mut) {
+                required.push(AGENT.into());
+            }
+        }
+    }
+    tools
+}
+
+fn arguments_of(tool: &Tool) -> Vec<&str> {
+    let arguments = tool
+        .input_schema
+        .get("properties")
+        .and_then(Value::as_object);
+    arguments
+        .into_iter()
+        .flat_map(|arguments| arguments.keys().map(String::as_str))
+        .collect()
+}
+
+fn complaint_about(tool: &Tool, given: Option<&JsonObject>) -> Option<String> {
+    let known = arguments_of(tool);
+    let unknown = given?.keys().find(|name| !known.contains(&name.as_str()))?;
+    let takes = if known.is_empty() {
+        "no arguments".to_owned()
+    } else {
+        known.join(", ")
+    };
+    Some(format!(
+        "nothing was done, because {} has no argument {unknown}. It takes {takes}",
+        tool.name
+    ))
 }
 
 #[tool_router]
@@ -263,17 +363,24 @@ impl Server {
                 return Err(Problem("give either a monitor or a part".to_owned()));
             }
             Some(part) => {
-                let (monitor, area) = self.pictures().area(computer.id, part)?;
-                (Some(monitor), Some(area))
+                let (seen_on, area) = self.pictures().area(computer.id, part)?;
+                (Some(seen_on.number), Some((seen_on, area)))
             }
         };
         let (taken, png) = screenshot::take(&self.app, &computer, agent, monitor).await?;
+        if area.is_some_and(|(seen_on, _)| seen_on != taken.monitor) {
+            return Err(Problem(format!(
+                "the monitors of {} changed since that picture. Take a new screenshot",
+                computer.name
+            )));
+        }
+        let area = area.map(|(_, area)| area);
         let prepared = spawn_blocking(move || prepare(png, area))
             .await
             .context("cannot prepare the picture")??;
         let picture = self.pictures().remember(View {
             computer: computer.id,
-            monitor: taken.monitor.number,
+            monitor: taken.monitor,
             area: prepared.area,
             width: prepared.width,
             height: prepared.height,
@@ -455,6 +562,7 @@ impl Server {
 }
 
 #[tool_handler(
+    router = self.tools,
     name = "seam",
     instructions = "Seam lets you see and control the paired Windows computers of the person you \
                     work for. Start with `computers`. To act, read a window with `windows` and \
@@ -472,12 +580,24 @@ impl ServerHandler for Server {
         request: CallToolRequestParams,
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, ErrorData> {
+        let tool = self.tools.get(&request.name);
+        if let Some(complaint) =
+            tool.and_then(|tool| complaint_about(tool, request.arguments.as_ref()))
+        {
+            return Ok(CallToolResult::error(vec![ContentBlock::text(complaint)]).into());
+        }
+        let only_looks = tool
+            .and_then(|tool| tool.annotations.as_ref())
+            .is_some_and(|notes| notes.read_only_hint == Some(true));
+        let mut client_is_gone = self.client_is_gone.clone();
         let cancelled = context.ct.clone();
         let call = ToolCallContext::new(self, request, context);
-        let router = Self::tool_router();
         tokio::select! {
             () = cancelled.cancelled() => Err(ErrorData::internal_error("cancelled", None)),
-            answer = router.call(call) => answer,
+            _ = client_is_gone.wait_for(|gone| *gone), if !only_looks => {
+                Err(ErrorData::internal_error("the client is gone", None))
+            }
+            answer = self.tools.call(call) => answer,
         }
     }
 }
@@ -513,20 +633,27 @@ impl Server {
         computer: &Computer,
         agent: AgentName,
         act: RealAct,
-        wait: Option<u8>,
+        wait: Option<u32>,
     ) -> Result<String, Problem> {
         let wait = wait.unwrap_or(0);
         if wait > LONGEST_WAIT {
             return Err(Problem(format!("wait is at most {LONGEST_WAIT} seconds")));
         }
-        let effect = real::use_real_input(&self.app, computer, agent, act, wait).await?;
+        let effect = real::use_real_input(
+            &self.app,
+            computer,
+            agent,
+            act,
+            u8::try_from(wait).unwrap_or(0),
+        )
+        .await?;
         Ok(control::in_words(effect).to_owned())
     }
 }
 
-fn notches(amount: Option<u8>) -> anyhow::Result<u8> {
+fn notches(amount: Option<u32>) -> anyhow::Result<u8> {
     match amount.unwrap_or(3) {
-        amount @ 1..=MOST_NOTCHES => Ok(amount),
+        amount @ 1..=MOST_NOTCHES => Ok(u8::try_from(amount)?),
         _ => bail!("amount is 1 to {MOST_NOTCHES}"),
     }
 }
@@ -534,4 +661,36 @@ fn notches(amount: Option<u8>) -> anyhow::Result<u8> {
 fn as_json(value: &impl Serialize) -> Result<String, Problem> {
     let json = serde_json::to_string_pretty(value).context("cannot write the answer");
     Ok(json?)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_agent_gives_its_name_only_when_the_server_has_none() {
+        let named = tools_for(Some(&"Claude".parse().unwrap()));
+        let nameless = tools_for(None);
+        for tool in ["windows", "click", "real_type", "screenshot"] {
+            assert!(!arguments_of(named.get(tool).unwrap()).contains(&AGENT));
+            let tool = nameless.get(tool).unwrap();
+            assert!(arguments_of(tool).contains(&AGENT));
+            let required = tool.input_schema["required"].as_array().unwrap();
+            assert!(required.contains(&AGENT.into()));
+        }
+    }
+
+    #[test]
+    fn an_argument_that_a_tool_does_not_have_is_named() {
+        let tools = tools_for(None);
+        let tool = tools.get("real_type").unwrap();
+        let given = |json: &str| serde_json::from_str::<JsonObject>(json).unwrap();
+
+        let complaint = complaint_about(tool, Some(&given(r#"{"text":"a","window":5}"#))).unwrap();
+        assert!(complaint.contains("real_type has no argument window"));
+        assert!(complaint.contains("text"));
+        assert!(complaint_about(tool, Some(&given(r#"{"text":"a"}"#))).is_none());
+        assert!(complaint_about(tools.get("computers").unwrap(), None).is_none());
+    }
 }

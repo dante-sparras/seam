@@ -3,7 +3,7 @@ use std::{collections::VecDeque, io::Cursor};
 use anyhow::{Context, bail};
 use image::{DynamicImage, ImageFormat, imageops::FilterType};
 use rmcp::schemars::{self, JsonSchema};
-use seam_core::{ComputerId, Position};
+use seam_core::{ComputerId, Monitor, Position};
 use serde::Deserialize;
 
 const LONGEST_SIDE_A_MODEL_SEES_WHOLE: u32 = 1568;
@@ -12,6 +12,7 @@ const PATCH: u32 = 28;
 const MOST_REMEMBERED: usize = 200;
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Point {
     #[schemars(description = "The number of the picture, from `screenshot`")]
     pub picture: u32,
@@ -20,6 +21,7 @@ pub struct Point {
 }
 
 #[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 pub struct Part {
     #[schemars(description = "The number of an earlier picture, from `screenshot`")]
     pub picture: u32,
@@ -39,7 +41,7 @@ pub struct Area {
 
 pub struct View {
     pub computer: ComputerId,
-    pub monitor: u32,
+    pub monitor: Monitor,
     pub area: Area,
     pub width: u32,
     pub height: u32,
@@ -72,7 +74,7 @@ impl Pictures {
         self.view(on, at.picture)?.position(at)
     }
 
-    pub fn area(&self, on: ComputerId, part: &Part) -> anyhow::Result<(u32, Area)> {
+    pub fn area(&self, on: ComputerId, part: &Part) -> anyhow::Result<(Monitor, Area)> {
         let view = self.view(on, part.picture)?;
         Ok((view.monitor, view.area(part)?))
     }
@@ -97,9 +99,10 @@ impl View {
         self.expect_inside(picture, x < self.width && y < self.height)?;
         let middle = |at: u32, of: u32, real: u32| scaled(2 * u64::from(at) + 1, of, real) / 2;
         Ok(Position {
-            monitor: self.monitor,
+            monitor: self.monitor.number,
             x: self.area.left + u32::try_from(middle(x, self.width, self.area.width))?,
             y: self.area.top + u32::try_from(middle(y, self.height, self.area.height))?,
+            seen_on: Some(self.monitor),
         })
     }
 
@@ -148,9 +151,6 @@ pub fn prepare(png: Vec<u8>, part: Option<Area>) -> anyhow::Result<Prepared> {
         height: picture.height(),
     };
     let area = part.unwrap_or(whole);
-    if area.left + area.width > whole.width || area.top + area.height > whole.height {
-        bail!("the monitor changed. Take a new screenshot of all of it");
-    }
     let (width, height) = size_a_model_sees_whole(area.width, area.height);
     let is_ready = area == whole && (width, height) == (whole.width, whole.height);
     let png = if is_ready {
@@ -201,11 +201,22 @@ mod tests {
     const LAPTOP: ComputerId = ComputerId::from_bytes([2; 32]);
     const TABLET: ComputerId = ComputerId::from_bytes([3; 32]);
 
+    fn monitor() -> Monitor {
+        Monitor {
+            number: 2,
+            left: -3840,
+            top: 0,
+            width: 3840,
+            height: 2160,
+            is_primary: false,
+        }
+    }
+
     fn view_of(area: Area) -> View {
         let (width, height) = size_a_model_sees_whole(area.width, area.height);
         View {
             computer: LAPTOP,
-            monitor: 2,
+            monitor: monitor(),
             area,
             width,
             height,
@@ -236,7 +247,12 @@ mod tests {
         let picture = pictures.remember(view_of(screen(3840, 2160)));
         let clicked = |x, y| pictures.position(LAPTOP, &Point { picture, x, y });
 
-        let at = |x, y| Position { monitor: 2, x, y };
+        let at = |x, y| Position {
+            monitor: 2,
+            x,
+            y,
+            seen_on: Some(self::monitor()),
+        };
         assert_eq!(clicked(0, 0).unwrap(), at(1, 1));
         assert_eq!(clicked(728, 409).unwrap(), at(1921, 1080));
         assert_eq!(clicked(1455, 818).unwrap(), at(3838, 2158));
@@ -256,8 +272,8 @@ mod tests {
             height: 91,
         };
 
-        let (monitor, area) = pictures.area(LAPTOP, &part).unwrap();
-        assert_eq!(monitor, 2);
+        let (seen_on, area) = pictures.area(LAPTOP, &part).unwrap();
+        assert_eq!(seen_on, monitor());
         assert_eq!(
             (area.left, area.top, area.width, area.height),
             (960, 720, 480, 240)
