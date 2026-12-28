@@ -739,7 +739,8 @@ async fn an_unpaired_computer_is_cut_off_at_once_and_stays_out() {
     let desktop_id = desktop.network.this_computer().1;
     let laptop_id = laptop.network.this_computer().1;
 
-    laptop.network.unpair(desktop_id).unwrap();
+    assert!(laptop.network.unpair(desktop_id).unwrap());
+    assert!(!laptop.network.unpair(desktop_id).unwrap());
 
     assert_eq!(laptop.connected(), []);
     until("the desktop to notice", || {
@@ -785,4 +786,22 @@ async fn unpairing_ends_what_the_other_computer_is_doing() {
     assert_eq!(answer, Err(Obstacle::NoAnswer));
     sleep(Duration::from_secs(3)).await;
     assert_eq!(ACTS_AFTER_UNPAIRING.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_yes_from_before_unpairing_does_not_pair_the_computer_again() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+    let desktop_id = desktop.network.this_computer().1;
+    laptop.network.wait_to_pair();
+    desktop.network.pair_with(&laptop.address().to_string());
+    laptop.answer(true).await;
+
+    laptop.network.unpair(desktop_id).unwrap();
+    desktop.answer(true).await;
+
+    assert_eq!(laptop.failure().await, "it was unpaired in the meantime");
+    assert_eq!(laptop.connected(), []);
+
+    pair(&desktop, &laptop).await;
 }

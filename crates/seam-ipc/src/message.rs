@@ -101,7 +101,7 @@ pub enum AppReply {
     Computers(Vec<Computer>),
     Whereabouts(Whereabouts),
     Pairing(Pairing),
-    Unpaired(Result<(), String>),
+    Unpaired(Result<bool, String>),
     Check(Result<(), Obstacle>),
     Screenshot(Result<Screenshot, Obstacle>),
     Look(Result<Seen, Obstacle>),

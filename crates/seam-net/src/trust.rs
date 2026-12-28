@@ -20,6 +20,7 @@ pub struct Trusted {
 pub struct TrustedComputers {
     file: PathBuf,
     computers: Vec<Trusted>,
+    is_saved: bool,
 }
 
 impl TrustedComputers {
@@ -29,7 +30,11 @@ impl TrustedComputers {
             Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
             found => serde_json::from_slice(&found?)?,
         };
-        Ok(Self { file, computers })
+        Ok(Self {
+            file,
+            computers,
+            is_saved: true,
+        })
     }
 
     pub fn all(&self) -> &[Trusted] {
@@ -52,9 +57,12 @@ impl TrustedComputers {
         self.replace(computers)
     }
 
-    pub fn forget(&mut self, id: ComputerId) -> io::Result<()> {
+    pub fn forget(&mut self, id: ComputerId) -> io::Result<bool> {
+        let was_paired = self.contains(id) || !self.is_saved;
         self.computers.retain(|known| known.id != id);
-        self.replace(self.computers.clone())
+        self.is_saved = false;
+        self.replace(self.computers.clone())?;
+        Ok(was_paired)
     }
 
     pub fn reached_at(&mut self, id: ComputerId, address: SocketAddr) -> io::Result<()> {
@@ -73,6 +81,40 @@ impl TrustedComputers {
     fn replace(&mut self, computers: Vec<Trusted>) -> io::Result<()> {
         replace_file(&self.file, &serde_json::to_vec_pretty(&computers)?)?;
         self.computers = computers;
+        self.is_saved = true;
         Ok(())
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_computer_that_could_not_be_removed_from_the_file_can_be_removed_again() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join(FILE);
+        let id = ComputerId::from_bytes([7; 32]);
+        let mut trusted = TrustedComputers::load(folder.path()).unwrap();
+        let laptop = Trusted {
+            id,
+            name: "laptop".parse().unwrap(),
+            addresses: Vec::new(),
+        };
+        trusted.trust(laptop).unwrap();
+        let saved = fs::read(&file).unwrap();
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+
+        assert!(trusted.forget(id).is_err());
+        assert!(!trusted.contains(id));
+
+        fs::remove_dir(&file).unwrap();
+        fs::write(&file, saved).unwrap();
+        assert!(trusted.forget(id).unwrap());
+        assert!(!trusted.forget(id).unwrap());
+        let after_a_restart = TrustedComputers::load(folder.path()).unwrap();
+        assert!(!after_a_restart.contains(id));
     }
 }

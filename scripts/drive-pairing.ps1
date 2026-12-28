@@ -110,14 +110,14 @@ try {
     Assert-Equal 1 $LASTEXITCODE 'exit code of unpairing by a name that two computers have'
     Assert-Equal $true ($refused -match 'more than one paired computer is named') 'reason naming the problem'
 
-    Assert-Equal "$laptop is not paired with this computer any more" (& $seam unpair $twinId --instance $desktop) 'answer to unpairing by id'
+    Assert-Equal "$laptop is not paired with this computer any more" (& $seam unpair $twinId.ToUpperInvariant() --instance $desktop) 'answer to unpairing by id'
     $left = (& $seam computers --json --instance $desktop | ConvertFrom-Json).paired
     Assert-Equal "1 $true $false" "$(@($left).Count) $($left[0].connected) $($left[0].id -eq $twinId)" 'other computer with that name staying connected'
     Wait-Until 'unpaired computer showing the desktop as not connected' { (Get-Connections $twin) -eq "$desktop=False" } -Seconds 3
     Start-Sleep -Seconds 4
     Assert-Equal "$desktop=False" (Get-Connections $twin) 'unpaired computer after it tried again'
     $refused = (& $seam unpair $twinId --instance $desktop 2>&1) -join ' '
-    Assert-Equal $true ($refused -match 'no paired computer is named') 'unpairing a second time being refused'
+    Assert-Equal $true ($refused -match 'no paired computer has the id') 'unpairing a second time being refused'
 
     $gone = & $seam unpair $laptop --json --instance $desktop | ConvertFrom-Json
     Assert-Equal $laptop $gone.name 'name in the JSON answer'

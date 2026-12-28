@@ -39,8 +39,9 @@ impl RunningApp {
     }
 
     pub async fn computer(&self, named: &str) -> anyhow::Result<Computer> {
+        let id = named.parse::<ComputerId>().ok();
         let is_meant = |computer: &Computer| {
-            computer.name.matches_ignoring_case(named) || computer.id.to_string() == named
+            computer.name.matches_ignoring_case(named) || id == Some(computer.id)
         };
         let mut meant = self.computers().await?.into_iter().filter(is_meant);
         match (meant.next(), meant.next()) {
@@ -140,7 +141,7 @@ impl RunningApp {
         }
     }
 
-    pub async fn unpair(&self, computer: ComputerId) -> anyhow::Result<Result<(), String>> {
+    pub async fn unpair(&self, computer: ComputerId) -> anyhow::Result<Result<bool, String>> {
         match self.ask(&AppRequest::Unpair { computer }).await? {
             AppReply::Unpaired(result) => Ok(result),
             other => bail!("the app gave an unexpected answer: {other:?}"),

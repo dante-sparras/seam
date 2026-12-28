@@ -51,6 +51,8 @@ pub enum PairingError {
     Unwatched,
     #[error("{MOST_BROKEN_CALLS} calls broke off before a code could be shown")]
     KeptBreakingOff,
+    #[error("it was unpaired in the meantime")]
+    Unpaired,
     #[error("the pairing could not be saved: {0}")]
     NotSaved(io::Error),
 }

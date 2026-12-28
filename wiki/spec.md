@@ -63,7 +63,7 @@ The CLI is the main interface, with JSON output on every command. An MCP server,
 
 Two computers are paired once by comparing a short code on both screens. After that they connect directly over an encrypted connection and check each other's identity every time. They find each other on the local network, or connect to a typed address, such as one on a VPN. If the codes differ on the two screens, someone is in between, and the person says no.
 
-Unpairing a computer closes its connection at once and takes away its permissions, so that pairing it again starts from nothing. It needs no approval to cut a computer off, only to change its permissions.
+Unpairing a computer closes its connection at once, without approval. An administrator then approves taking away its permissions, so that pairing it again starts from nothing. Without that approval the computer stays cut off, and the person is told how to take them away later.
 
 A computer waits to be paired only while the person asks it to, for at most two minutes.
 

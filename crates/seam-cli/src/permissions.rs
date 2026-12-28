@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use anyhow::bail;
+use anyhow::{Context, bail};
 use clap::Args;
 use seam_core::{
     Change, ComputerId, ComputerName, Instance, Permission, PermissionStore, Permissions,
@@ -48,7 +48,12 @@ pub async fn change(instance: &Instance, change: Change, subject: &Subject) -> a
     }
     elevation::run_installed_service_program(instance, &arguments)?;
 
-    let changed = app.computer(&id.to_string()).await?;
+    let changed = app.computer(&id.to_string()).await.with_context(|| {
+        format!(
+            "{name} was unpaired in the meantime. To take away what it may do, run: \
+             seam unpair {id} --instance {instance}"
+        )
+    })?;
     let is_as_wanted = |permission| changed.may.contains(permission) == (change == Change::Allow);
     if !subject.permissions.iter().all(is_as_wanted) {
         bail!("the permissions of {name} did not change");

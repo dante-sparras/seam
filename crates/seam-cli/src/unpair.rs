@@ -23,39 +23,44 @@ struct Unpaired {
 }
 
 pub async fn unpair(instance: &Instance, subject: &Subject) -> anyhow::Result<()> {
-    let store = PermissionStore::of(instance);
-    let unpaired_before = |id: &ComputerId| !store.permissions_of(*id).is_empty();
     let app = RunningApp::of(instance)?;
-    let (id, name) = match app.computer(&subject.computer).await {
-        Ok(computer) => {
-            if let Err(problem) = app.unpair(computer.id).await? {
-                bail!(
-                    "{} is cut off now, but will be paired again when the app restarts, because \
-                     that could not be saved: {problem}",
-                    computer.name
-                );
-            }
-            (computer.id, computer.name.to_string())
+    let paired = app.computers().await?;
+    let (id, name) = match subject.computer.parse::<ComputerId>() {
+        Ok(id) => {
+            let known = paired.into_iter().find(|computer| computer.id == id);
+            (id, known.map(|computer| computer.name.to_string()))
         }
-        Err(error) => match subject.computer.parse().ok().filter(unpaired_before) {
-            Some(id) => (id, id.start().to_string()),
-            None => return Err(error),
-        },
+        Err(_) => {
+            let computer = app.computer(&subject.computer).await?;
+            (computer.id, Some(computer.name.to_string()))
+        }
     };
-    let may = store.permissions_of(id);
+    let name = name.unwrap_or_else(|| format!("the computer {}", id.start()));
+    let again = format!("seam unpair {id} --instance {instance}");
+
+    let unpaired = app.unpair(id).await?;
+    let may = PermissionStore::of(instance).permissions_of(id);
+    if unpaired == Ok(false) && may.is_empty() {
+        bail!("no paired computer has the id {id}. To list them, run: seam computers --json");
+    }
     if !may.is_empty() {
-        if !subject.json {
-            println!(
-                "{name} is cut off. Asking for an administrator's approval to take away its permissions"
-            );
-        }
+        eprintln!(
+            "{name} is cut off. An administrator now has to approve taking its permissions away. \
+             If that is interrupted, run: {again}"
+        );
         take_all_away(instance, id).with_context(|| {
             format!(
-                "{name} is not paired any more, but if you pair it again it may still {}. To take \
-                 that away, run: seam unpair {id}",
+                "{name} is cut off, but if you pair it again it may still {}. To take that away, \
+                 run: {again}",
                 in_words(&may)
             )
         })?;
+    }
+    if let Err(problem) = unpaired {
+        bail!(
+            "{name} is cut off, but this could not be saved, so it will be paired again when the \
+             app restarts: {problem}. To try again, run: {again}"
+        );
     }
     if subject.json {
         println!("{}", serde_json::to_string_pretty(&Unpaired { id, name })?);

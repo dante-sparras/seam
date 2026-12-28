@@ -33,7 +33,7 @@ crates/
 - Real input goes through `RealInput::perform`, which waits for the person and stops for them. Send each click or key combination as one unit, so that nothing can stay held down.
 - Input that Seam itself sends for an agent carries `MARK_OF_AN_AGENT` from `crates/seam-input`, and work that cua-driver does runs inside `PersonWatch::an_agent_acts`. Without these, the agent would look like the person.
 - Unsafe code is denied by default. Keep it in small modules that wrap Win32, such as `crates/seam-ipc/src/win32.rs`.
-- `seam allow` and `seam deny` need the installed service, and open an approval prompt on the person's screen. Run them only when the person asked for the change.
+- `seam allow` and `seam deny` need the installed service, and open an approval prompt on the person's screen. Run them only when the person asked for the change. The same goes for `seam unpair`, which opens that prompt when the computer had permissions.
 
 ## Before you finish
 

@@ -118,9 +118,9 @@ enum Command {
     },
     #[command(
         about = "Remove a paired computer",
-        long_about = "Remove a paired computer and close its connection at once. It then has no \
-                      permissions on this computer, also when you pair it again. Taking those away \
-                      asks for an administrator. The other computer keeps showing this one as not \
+        long_about = "Remove a paired computer and close its connection at once. If it had \
+                      permissions on this computer, an administrator then has to approve taking them \
+                      away, or it gets them back when you pair it again. The other computer keeps showing this one as not \
                       connected, until you unpair it there too."
     )]
     Unpair(unpair::Subject),
