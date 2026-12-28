@@ -140,6 +140,13 @@ impl RunningApp {
         }
     }
 
+    pub async fn unpair(&self, computer: ComputerId) -> anyhow::Result<Result<(), String>> {
+        match self.ask(&AppRequest::Unpair { computer }).await? {
+            AppReply::Unpaired(result) => Ok(result),
+            other => bail!("the app gave an unexpected answer: {other:?}"),
+        }
+    }
+
     pub async fn pairing(&self, request: &AppRequest) -> anyhow::Result<Pairing> {
         match self.ask(request).await? {
             AppReply::Pairing(pairing) => Ok(pairing),

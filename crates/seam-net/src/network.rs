@@ -32,7 +32,7 @@ use crate::{
         receive_up_to, send, send_payload,
     },
     identity::Identity,
-    links::{Link, Links, Run},
+    links::{Link, Links, Run, close_as_unpaired},
     pairing::{ChannelBinding, Meeting, propose, respond},
     remote::{
         LONGEST_WAIT_FOR_THE_PERSON, RemoteAnswer, RemoteReply, RemoteRequest, TIME_ON_THE_WAY,
@@ -221,6 +221,13 @@ impl Network {
             }
             Outcome::Obstacle(obstacle) => Err(obstacle.made_safe_to_show()),
         }
+    }
+
+    pub fn unpair(&self, computer: ComputerId) -> io::Result<()> {
+        let mut state = self.shared.state();
+        state.links.cut(computer);
+        state.places.retain(|(from, _), _| *from != computer);
+        state.trusted.forget(computer)
     }
 
     pub fn wait_to_pair(&self) {
@@ -581,6 +588,10 @@ impl Shared {
     fn link(self: &Arc<Self>, proven: Proven, dialled_by: ComputerId, run_of_the_other: Run) {
         let address = address_of(&proven);
         let mut state = self.state();
+        let was_unpaired_meanwhile = !state.trusted.contains(proven.id);
+        if was_unpaired_meanwhile {
+            return close_as_unpaired(&proven.connection);
+        }
         tokio::spawn(Arc::clone(self).answer_requests(proven.id, proven.connection.clone()));
         let link = Link {
             connection: proven.connection,

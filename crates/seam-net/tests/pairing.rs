@@ -32,6 +32,8 @@ struct Pretend(Allowed);
 static REAL_INPUTS_THAT_HAPPENED: AtomicUsize = AtomicUsize::new(0);
 static SLOW_ACTS_THAT_HAPPENED: AtomicUsize = AtomicUsize::new(0);
 const SLOW: &str = "a slow text";
+static ACTS_AFTER_UNPAIRING: AtomicUsize = AtomicUsize::new(0);
+const UNPAIRED_MEANWHILE: &str = "a text from a computer that is unpaired meanwhile";
 
 impl ThisComputer for Pretend {
     fn permissions_of(&self, _: ComputerId) -> Permissions {
@@ -61,6 +63,10 @@ impl ThisComputer for Pretend {
             if matches!(&act, Act::Type { text, .. } if text == SLOW) {
                 sleep(Duration::from_secs(2)).await;
                 SLOW_ACTS_THAT_HAPPENED.fetch_add(1, Ordering::SeqCst);
+            }
+            if matches!(&act, Act::Type { text, .. } if text == UNPAIRED_MEANWHILE) {
+                sleep(Duration::from_secs(2)).await;
+                ACTS_AFTER_UNPAIRING.fetch_add(1, Ordering::SeqCst);
             }
             Ok(RemoteReply::Done(Effect::Confirmed).into())
         })
@@ -723,4 +729,60 @@ async fn background_control_ends_when_nobody_waits_for_it_any_more() {
     assert!(gave_up.await.is_err());
     sleep(Duration::from_secs(3)).await;
     assert_eq!(SLOW_ACTS_THAT_HAPPENED.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_unpaired_computer_is_cut_off_at_once_and_stays_out() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+    laptop.allowed.lock().unwrap().insert(Permission::Control);
+    let desktop_id = desktop.network.this_computer().1;
+    let laptop_id = laptop.network.this_computer().1;
+
+    laptop.network.unpair(desktop_id).unwrap();
+
+    assert_eq!(laptop.connected(), []);
+    until("the desktop to notice", || {
+        (desktop.connected() == [("laptop".to_owned(), false)]).then_some(())
+    })
+    .await;
+    sleep(LONG_ENOUGH_TO_DIAL_TWICE).await;
+    assert_eq!(desktop.connected(), [("laptop".to_owned(), false)]);
+    let request = RemoteRequest::Check {
+        permission: Permission::Control,
+    };
+    assert_eq!(
+        desktop.network.ask(laptop_id, &request).await,
+        Err(Obstacle::NotConnected)
+    );
+
+    let laptop = laptop.restart();
+    assert_eq!(laptop.connected(), []);
+    pair(&desktop, &laptop).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn unpairing_ends_what_the_other_computer_is_doing() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+    laptop.allowed.lock().unwrap().insert(Permission::Control);
+    let desktop_id = desktop.network.this_computer().1;
+    let laptop_id = laptop.network.this_computer().1;
+    let slow = RemoteRequest::Act {
+        agent: "claude".parse().unwrap(),
+        act: Act::Type {
+            into: Field::Window(1),
+            text: UNPAIRED_MEANWHILE.to_owned(),
+        },
+    };
+
+    let unpairing = async {
+        sleep(Duration::from_millis(500)).await;
+        laptop.network.unpair(desktop_id).unwrap();
+    };
+    let (answer, ()) = tokio::join!(desktop.network.ask(laptop_id, &slow), unpairing);
+
+    assert_eq!(answer, Err(Obstacle::NoAnswer));
+    sleep(Duration::from_secs(3)).await;
+    assert_eq!(ACTS_AFTER_UNPAIRING.load(Ordering::SeqCst), 0);
 }

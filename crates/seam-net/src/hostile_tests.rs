@@ -64,7 +64,7 @@ impl ThisComputer for Slow {
 }
 
 struct Hostile {
-    _folder: TempDir,
+    folder: TempDir,
     secure: SecureEndpoint,
 }
 
@@ -73,7 +73,7 @@ impl Hostile {
         let folder = tempfile::tempdir().unwrap();
         let identity = Identity::load_or_create(folder.path()).unwrap();
         Self {
-            _folder: folder,
+            folder,
             secure: SecureEndpoint::listen(loopback(), &identity).unwrap(),
         }
     }
@@ -248,4 +248,26 @@ async fn a_paired_computer_cannot_pile_up_links_or_work() {
     assert!(links.iter().filter(is_open).count() <= 2);
     assert!(slow.most.load(Ordering::SeqCst) <= 4);
     assert!(slow.most.load(Ordering::SeqCst) > 0);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_computer_unpaired_in_the_middle_of_connecting_is_not_let_in() {
+    let folder = tempfile::tempdir().unwrap();
+    let removed = Hostile::new();
+    let id = Identity::load_or_create(removed.folder.path()).unwrap().id;
+    let paired = serde_json::json!([{ "id": id, "name": "removed", "addresses": [] }]);
+    std::fs::write(folder.path().join("paired.json"), paired.to_string()).unwrap();
+    let laptop = computer(&folder, "laptop");
+    let address = laptop.address().unwrap();
+
+    let call = removed.secure.dial(address, Purpose::Paired).await.unwrap();
+    sleep(Duration::from_millis(300)).await;
+    assert!(call.connection.close_reason().is_none());
+    laptop.unpair(id).unwrap();
+    let (mut sender, _receiver) = call.connection.open_bi().await.unwrap();
+    let greeting = serde_json::json!({ "run": 1 });
+    send(&mut sender, &greeting).await.unwrap();
+
+    let cut_off = tokio::time::timeout(Duration::from_secs(1), call.connection.closed()).await;
+    assert!(cut_off.is_ok());
 }

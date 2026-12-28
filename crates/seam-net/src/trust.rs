@@ -52,6 +52,11 @@ impl TrustedComputers {
         self.replace(computers)
     }
 
+    pub fn forget(&mut self, id: ComputerId) -> io::Result<()> {
+        self.computers.retain(|known| known.id != id);
+        self.replace(self.computers.clone())
+    }
+
     pub fn reached_at(&mut self, id: ComputerId, address: SocketAddr) -> io::Result<()> {
         let mut computers = self.computers.clone();
         match computers.iter_mut().find(|computer| computer.id == id) {

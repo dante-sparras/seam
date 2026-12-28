@@ -2,7 +2,10 @@ use std::process::ExitCode;
 
 use anyhow::bail;
 use clap::Args;
-use seam_core::{Change, ComputerName, Instance, Permission, Permissions, UnknownPermission};
+use seam_core::{
+    Change, ComputerId, ComputerName, Instance, Permission, PermissionStore, Permissions,
+    UnknownPermission,
+};
 use seam_ipc::Computer;
 use serde::Serialize;
 
@@ -54,6 +57,20 @@ pub async fn change(instance: &Instance, change: Change, subject: &Subject) -> a
         println!("{}", serde_json::to_string_pretty(&changed)?);
     } else {
         println!("{name} may now {}", in_words(&changed.may));
+    }
+    Ok(())
+}
+
+pub fn take_all_away(instance: &Instance, computer: ComputerId) -> anyhow::Result<()> {
+    let store = PermissionStore::of(instance);
+    if store.permissions_of(computer).is_empty() {
+        return Ok(());
+    }
+    let all = Permission::ALL.map(Permission::name).join(" ");
+    let arguments = format!("deny --instance {instance} --computer {computer} {all}");
+    elevation::run_installed_service_program(instance, &arguments)?;
+    if !store.permissions_of(computer).is_empty() {
+        bail!("its permissions did not change");
     }
     Ok(())
 }
