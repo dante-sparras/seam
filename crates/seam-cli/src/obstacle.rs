@@ -5,7 +5,7 @@ pub fn explain(computer: &ComputerName, obstacle: &Obstacle) -> String {
         Obstacle::NotConnected => format!("{computer} is not connected"),
         Obstacle::NoAnswer => format!("{computer} did not answer"),
         Obstacle::PersonActive => format!(
-            "user is active on {computer}. Try again later, or use --wait to wait for them to be idle"
+            "user is active on {computer}. Try again later, or wait up to 60 seconds for them to be idle, with --wait or the argument wait"
         ),
         Obstacle::StoppedByThePerson => format!(
             "the person on {computer} has stopped all agents. Only they can let agents back"

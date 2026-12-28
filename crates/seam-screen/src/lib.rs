@@ -26,6 +26,8 @@ pub enum ScreenError {
         width: u32,
         height: u32,
     },
+    #[error("its monitors changed since that picture. Take a new screenshot")]
+    MonitorsChanged,
     #[error("its screen is locked or shows an administrator prompt")]
     SecureDesktop,
     #[error("no monitor is connected or on")]
@@ -52,10 +54,18 @@ pub fn take_picture(number: Option<u32>) -> Result<Picture, ScreenError> {
 }
 
 pub fn position_on_the_desktop(position: Position) -> Result<(i32, i32), ScreenError> {
-    let Position { monitor, x, y } = position;
+    let Position {
+        monitor,
+        x,
+        y,
+        seen_on,
+    } = position;
     let _physical_pixels = PhysicalPixels::on_this_thread();
     let monitors = numbered(unnumbered_monitors()?);
     let monitor = find(&monitors, monitor)?;
+    if seen_on.is_some_and(|seen_on| seen_on != monitor) {
+        return Err(ScreenError::MonitorsChanged);
+    }
     if x >= monitor.width || y >= monitor.height {
         return Err(ScreenError::OutsideTheMonitor {
             number: monitor.number,

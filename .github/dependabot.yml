@@ -32,3 +32,12 @@ updates:
         update-types:
           - minor
           - patch
+  - package-ecosystem: npm
+    directory: /scripts/mcp-client
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: chore
+      include: scope

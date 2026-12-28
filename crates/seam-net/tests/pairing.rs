@@ -30,6 +30,8 @@ type Allowed = Arc<Mutex<Permissions>>;
 struct Pretend(Allowed);
 
 static REAL_INPUTS_THAT_HAPPENED: AtomicUsize = AtomicUsize::new(0);
+static SLOW_ACTS_THAT_HAPPENED: AtomicUsize = AtomicUsize::new(0);
+const SLOW: &str = "a slow text";
 
 impl ThisComputer for Pretend {
     fn permissions_of(&self, _: ComputerId) -> Permissions {
@@ -54,8 +56,14 @@ impl ThisComputer for Pretend {
         })
     }
 
-    fn act(&self, _: Agent, _: Act) -> Answering {
-        Box::pin(async { Ok(RemoteReply::Done(Effect::Confirmed).into()) })
+    fn act(&self, _: Agent, act: Act) -> Answering {
+        Box::pin(async move {
+            if matches!(&act, Act::Type { text, .. } if text == SLOW) {
+                sleep(Duration::from_secs(2)).await;
+                SLOW_ACTS_THAT_HAPPENED.fetch_add(1, Ordering::SeqCst);
+            }
+            Ok(RemoteReply::Done(Effect::Confirmed).into())
+        })
     }
 
     fn use_real_input(&self, _: Agent, _: RealAct, wait: Duration) -> Answering {
@@ -692,4 +700,27 @@ async fn real_input_that_nobody_waits_for_any_more_never_happens() {
         Err(Obstacle::PersonActive)
     );
     assert_eq!(REAL_INPUTS_THAT_HAPPENED.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn background_control_ends_when_nobody_waits_for_it_any_more() {
+    let (desktop, laptop) = (Computer::new("desktop"), Computer::new("laptop"));
+    pair(&desktop, &laptop).await;
+    laptop.allowed.lock().unwrap().insert(Permission::Control);
+    let laptop_id = laptop.network.this_computer().1;
+    let slow = RemoteRequest::Act {
+        agent: "claude".parse().unwrap(),
+        act: Act::Type {
+            into: Field::Window(1),
+            text: SLOW.to_owned(),
+        },
+    };
+
+    let gave_up = tokio::time::timeout(
+        Duration::from_millis(500),
+        desktop.network.ask(laptop_id, &slow),
+    );
+    assert!(gave_up.await.is_err());
+    sleep(Duration::from_secs(3)).await;
+    assert_eq!(SLOW_ACTS_THAT_HAPPENED.load(Ordering::SeqCst), 0);
 }

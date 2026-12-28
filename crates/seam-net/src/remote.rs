@@ -50,6 +50,10 @@ impl RemoteRequest {
     }
 
     pub(crate) fn ends_with_its_asker(&self) -> bool {
+        matches!(self, Self::Act { .. } | Self::UseRealInput { .. })
+    }
+
+    pub(crate) fn may_wait_for_the_person(&self) -> bool {
         matches!(self, Self::UseRealInput { .. })
     }
 

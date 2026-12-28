@@ -1,15 +1,18 @@
 use std::io::Read;
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 use clap::{Args, ValueEnum};
+use rmcp::schemars::{self, JsonSchema};
 use seam_core::{
     Act, AgentName, ComputerName, Direction, Effect, ElementId, Field, Instance, Look, MouseButton,
     Position, Seen, Spot, Window, WindowId,
 };
 use seam_ipc::Computer;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::{app::RunningApp, obstacle::explain};
+
+pub const ANOTHER_ANSWER: &str = "the other computer answered another question";
 
 #[derive(Args)]
 pub struct Request {
@@ -66,12 +69,17 @@ pub struct Click {
     double: bool,
 }
 
-#[derive(Args)]
+#[derive(Args, Deserialize, JsonSchema)]
 #[group(required = true, multiple = false)]
 pub struct Target {
     #[arg(long, help = "The element's id, from `seam elements`")]
+    #[schemars(
+        with = "Option<String>",
+        description = "The element's id, from `elements`. Give this or a window"
+    )]
     element: Option<ElementId>,
     #[arg(long, help = "The window's id, from `seam windows`")]
+    #[schemars(description = "The window's id, from `windows`. Give this or an element")]
     window: Option<WindowId>,
 }
 
@@ -108,23 +116,25 @@ pub struct Scroll {
 }
 
 impl Target {
-    fn field(self) -> anyhow::Result<Field> {
+    pub fn field(self) -> anyhow::Result<Field> {
         match (self.element, self.window) {
-            (Some(element), _) => Ok(Field::Element(element)),
+            (Some(element), None) => Ok(Field::Element(element)),
             (None, Some(window)) => Ok(Field::Window(window)),
-            (None, None) => bail!("say where, with --element or --window"),
+            _ => bail!("give either an element or a window"),
         }
     }
 }
 
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Clone, Copy, ValueEnum, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
 pub enum ButtonName {
     Left,
     Right,
     Middle,
 }
 
-#[derive(Clone, Copy, ValueEnum)]
+#[derive(Clone, Copy, ValueEnum, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
 pub enum DirectionName {
     Up,
     Down,
@@ -154,9 +164,9 @@ impl From<DirectionName> for Direction {
 }
 
 #[derive(Serialize)]
-struct SeenWindows {
-    computer: ComputerName,
-    windows: Vec<Window>,
+pub struct SeenWindows {
+    pub computer: ComputerName,
+    pub windows: Vec<Window>,
 }
 
 #[derive(Serialize)]
@@ -174,8 +184,9 @@ struct Done {
 
 pub async fn windows(instance: &Instance, request: Request) -> anyhow::Result<()> {
     let json = request.json;
-    let (computer, Seen::Windows(windows)) = look(instance, request, Look::Windows).await? else {
-        bail!("the other computer answered another question");
+    let (computer, seen) = look_as_asked(instance, request, Look::Windows).await?;
+    let Seen::Windows(windows) = seen else {
+        bail!(ANOTHER_ANSWER);
     };
     if json {
         let seen = SeenWindows { computer, windows };
@@ -200,9 +211,9 @@ pub async fn elements(instance: &Instance, wanted: ElementsOf) -> anyhow::Result
         find,
     } = wanted;
     let json = request.json;
-    let seen = look(instance, request, Look::Elements { window, find }).await?;
+    let seen = look_as_asked(instance, request, Look::Elements { window, find }).await?;
     let (computer, Seen::Elements { tree, is_complete }) = seen else {
-        bail!("the other computer answered another question");
+        bail!(ANOTHER_ANSWER);
     };
     if json {
         let seen = SeenElements {
@@ -227,6 +238,7 @@ pub async fn click(instance: &Instance, click: Click) -> anyhow::Result<()> {
             monitor: click.monitor,
             x,
             y,
+            seen_on: None,
         }),
         (None, None) => bail!("say where to click, with --element or --at"),
     };
@@ -265,27 +277,44 @@ pub async fn scroll(instance: &Instance, scroll: Scroll) -> anyhow::Result<()> {
     perform(instance, scroll.request, act).await
 }
 
-async fn look(
+async fn look_as_asked(
     instance: &Instance,
     request: Request,
-    look: Look,
+    wanted: Look,
 ) -> anyhow::Result<(ComputerName, Seen)> {
     let app = RunningApp::of(instance)?;
-    let Computer { id, name, .. } = app.computer(&request.on).await?;
-    match app.look(id, request.agent, look).await? {
-        Ok(seen) => Ok((name, seen)),
-        Err(obstacle) => bail!(explain(&name, &obstacle)),
-    }
+    let computer = app.computer(&request.on).await?;
+    let seen = look(&app, &computer, request.agent, wanted).await?;
+    Ok((computer.name, seen))
 }
 
-async fn perform(instance: &Instance, request: Request, act: Act) -> anyhow::Result<()> {
+async fn perform(instance: &Instance, request: Request, wanted: Act) -> anyhow::Result<()> {
     let app = RunningApp::of(instance)?;
-    let Computer { id, name, .. } = app.computer(&request.on).await?;
-    let effect = match app.act(id, request.agent, act).await? {
-        Ok(effect) => effect,
-        Err(obstacle) => bail!(explain(&name, &obstacle)),
-    };
-    tell(name, effect, request.json)
+    let computer = app.computer(&request.on).await?;
+    let effect = act(&app, &computer, request.agent, wanted).await?;
+    tell(computer.name, effect, request.json)
+}
+
+pub async fn look(
+    app: &RunningApp,
+    computer: &Computer,
+    agent: AgentName,
+    look: Look,
+) -> anyhow::Result<Seen> {
+    app.look(computer.id, agent, look)
+        .await?
+        .map_err(|obstacle| anyhow!(explain(&computer.name, &obstacle)))
+}
+
+pub async fn act(
+    app: &RunningApp,
+    computer: &Computer,
+    agent: AgentName,
+    act: Act,
+) -> anyhow::Result<Effect> {
+    app.act(computer.id, agent, act)
+        .await?
+        .map_err(|obstacle| anyhow!(explain(&computer.name, &obstacle)))
 }
 
 pub fn tell(computer: ComputerName, effect: Effect, json: bool) -> anyhow::Result<()> {
@@ -293,15 +322,16 @@ pub fn tell(computer: ComputerName, effect: Effect, json: bool) -> anyhow::Resul
         let done = Done { computer, effect };
         println!("{}", serde_json::to_string_pretty(&done)?);
     } else {
-        println!(
-            "{}",
-            match effect {
-                Effect::Confirmed => "Done, and seen to work",
-                Effect::NotConfirmed => "Sent. Look again to see whether it worked",
-            }
-        );
+        println!("{}", in_words(effect));
     }
     Ok(())
+}
+
+pub fn in_words(effect: Effect) -> &'static str {
+    match effect {
+        Effect::Confirmed => "Done, and seen to work",
+        Effect::NotConfirmed => "Sent. Look again to see whether it worked",
+    }
 }
 
 pub fn text_or_standard_input(text: Option<String>) -> anyhow::Result<String> {

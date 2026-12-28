@@ -1,12 +1,14 @@
 use std::{io::Cursor, path::PathBuf};
 
-use anyhow::{Context, bail};
+use anyhow::{Context, anyhow, bail};
 use clap::Args;
-use seam_core::{ComputerName, Instance, Monitor, Screenshot, replace_file};
+use seam_core::{AgentName, ComputerName, Instance, Monitor, Screenshot, replace_file};
 use seam_ipc::Computer;
 use serde::Serialize;
 
 use crate::{app::RunningApp, control::Request, obstacle::explain};
+
+const MOST_PIXELS: u64 = 100_000_000;
 
 #[derive(Args)]
 pub struct Wanted {
@@ -33,17 +35,9 @@ struct Saved {
 
 pub async fn save(instance: &Instance, wanted: Wanted) -> anyhow::Result<()> {
     let app = RunningApp::of(instance)?;
-    let Computer { id, name, .. } = app.computer(&wanted.request.on).await?;
-    let (screenshot, png) = match app
-        .screenshot(id, wanted.request.agent, wanted.monitor)
-        .await?
-    {
-        Ok(taken) => taken,
-        Err(obstacle) => bail!(explain(&name, &obstacle)),
-    };
-    if !shows(&png, screenshot.monitor) {
-        bail!("{name} sent something other than a picture of that monitor, so nothing was saved");
-    }
+    let computer = app.computer(&wanted.request.on).await?;
+    let (screenshot, png) = take(&app, &computer, wanted.request.agent, wanted.monitor).await?;
+    let name = computer.name;
     let file = match &wanted.to {
         Some(file) => file.clone(),
         None => format!("{name}-monitor-{}.png", screenshot.monitor.number).into(),
@@ -72,10 +66,61 @@ pub async fn save(instance: &Instance, wanted: Wanted) -> anyhow::Result<()> {
     Ok(())
 }
 
+pub async fn take(
+    app: &RunningApp,
+    computer: &Computer,
+    agent: AgentName,
+    monitor: Option<u32>,
+) -> anyhow::Result<(Screenshot, Vec<u8>)> {
+    let name = &computer.name;
+    let (screenshot, png) = app
+        .screenshot(computer.id, agent, monitor)
+        .await?
+        .map_err(|obstacle| anyhow!(explain(name, &obstacle)))?;
+    if !shows(&png, screenshot.monitor) {
+        bail!("{name} sent something other than a picture of that monitor");
+    }
+    Ok((screenshot, png))
+}
+
 fn shows(png: &[u8], monitor: Monitor) -> bool {
     png::Decoder::new(Cursor::new(png))
         .read_info()
         .is_ok_and(|reader| {
-            (reader.info().width, reader.info().height) == (monitor.width, monitor.height)
+            let is_plausible = u64::from(monitor.width) * u64::from(monitor.height) <= MOST_PIXELS;
+            is_plausible
+                && (reader.info().width, reader.info().height) == (monitor.width, monitor.height)
         })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const EMPTY_CHUNK_OF_PIXELS: [u8; 12] =
+        [0, 0, 0, 0, b'I', b'D', b'A', b'T', 0x35, 0xAF, 0x06, 0x1E];
+
+    fn claims(width: u32, height: u32) -> bool {
+        let mut png = Vec::new();
+        let is_written = png::Encoder::new(&mut png, width, height)
+            .write_header()
+            .is_ok();
+        let end = png.len() - EMPTY_CHUNK_OF_PIXELS.len();
+        png.splice(end..end, EMPTY_CHUNK_OF_PIXELS);
+        let monitor = Monitor {
+            number: 1,
+            left: 0,
+            top: 0,
+            width,
+            height,
+            is_primary: true,
+        };
+        is_written && shows(&png, monitor)
+    }
+
+    #[test]
+    fn a_picture_too_large_for_any_monitor_is_refused_before_it_is_read() {
+        assert!(claims(7680, 4320));
+        assert!(!claims(500_000_000, 1));
+    }
 }

@@ -1,6 +1,6 @@
-use anyhow::bail;
+use anyhow::anyhow;
 use clap::{Args, Subcommand};
-use seam_core::{Instance, KeyCombination, Position, RealAct};
+use seam_core::{AgentName, Effect, Instance, KeyCombination, Position, RealAct};
 use seam_ipc::Computer;
 
 use crate::{
@@ -86,6 +86,7 @@ impl From<Place> for Position {
             monitor,
             x: at.0,
             y: at.1,
+            seen_on: None,
         }
     }
 }
@@ -126,9 +127,19 @@ pub async fn perform(instance: &Instance, real: Real) -> anyhow::Result<()> {
     };
     let RealRequest { common, wait } = request;
     let app = RunningApp::of(instance)?;
-    let Computer { id, name, .. } = app.computer(&common.on).await?;
-    match app.use_real_input(id, common.agent, act, wait).await? {
-        Ok(effect) => tell(name, effect, common.json),
-        Err(obstacle) => bail!(explain(&name, &obstacle)),
-    }
+    let computer = app.computer(&common.on).await?;
+    let effect = use_real_input(&app, &computer, common.agent, act, wait).await?;
+    tell(computer.name, effect, common.json)
+}
+
+pub async fn use_real_input(
+    app: &RunningApp,
+    computer: &Computer,
+    agent: AgentName,
+    act: RealAct,
+    wait: u8,
+) -> anyhow::Result<Effect> {
+    app.use_real_input(computer.id, agent, act, wait)
+        .await?
+        .map_err(|obstacle| anyhow!(explain(&computer.name, &obstacle)))
 }
