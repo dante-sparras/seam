@@ -1,0 +1,31 @@
+name: Prototype
+
+on:
+  pull_request:
+    paths:
+      - prototypes/**
+
+permissions:
+  contents: read
+
+jobs:
+  layout-page:
+    name: layout-page
+    runs-on: windows-2025
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Build it with its own runtime
+        run: cargo build --release --features self-contained --manifest-path prototypes/layout-page/Cargo.toml
+      - name: Drive it
+        shell: pwsh
+        run: |
+          $null = New-Item -ItemType Directory -Path pictures
+          ./prototypes/layout-page/test.ps1 -Program (Resolve-Path prototypes/layout-page/target/release/prototype-layout-page.exe) -Pictures (Resolve-Path pictures)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: layout-page
+          path: pictures

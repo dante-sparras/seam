@@ -1,0 +1,16 @@
+[package]
+name = "prototype-layout-page"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+windows-reactor = "0.101.0"
+
+[workspace]
+
+[features]
+self-contained = []
+
+[build-dependencies]
+windows-reactor-setup = "0.101.0"
