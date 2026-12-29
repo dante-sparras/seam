@@ -115,7 +115,7 @@ impl OtherSide {
             f64::from(right) / scale + self.rest.0,
             f64::from(down) / scale + self.rest.1,
         );
-        let whole = (exact.0.trunc(), exact.1.trunc());
+        let whole = (whole_pixels(exact.0), whole_pixels(exact.1));
         self.rest = (exact.0 - whole.0, exact.1 - whole.1);
         let (right, down) = (whole.0 as i32, whole.1 as i32);
         if (right, down) == (0, 0) {
@@ -168,6 +168,16 @@ impl OtherSide {
                 off(*near_x, x) + off(*near_y, y)
             })
             .unwrap_or((x, y))
+    }
+}
+
+fn whole_pixels(exact: f64) -> f64 {
+    let nearest = exact.round();
+    let is_only_the_rounding_on_the_way = (exact - nearest).abs() < 0.01;
+    if is_only_the_rounding_on_the_way {
+        nearest
+    } else {
+        exact.trunc()
     }
 }
 
@@ -229,6 +239,25 @@ mod tests {
         }
 
         assert!((1_043..=1_045).contains(&x), "{x}");
+    }
+
+    #[test]
+    fn as_many_pixels_arrive_as_were_sent() {
+        let micrometers = |pixels: i32| {
+            let scale = micrometers_per_pixel(&desk(), LAPTOP, (500, 800));
+            (f64::from(pixels) * scale).round() as i32
+        };
+        let mut laptop = entered();
+        let mut place = 500;
+        for pixels in [298, -300, 7, -5, 311, -311] {
+            let step = ToOther::Move {
+                right: micrometers(pixels),
+                down: 0,
+            };
+            let acts = laptop.receive(step, &desk(), at(place, 800));
+            place += pixels;
+            assert_eq!(acts[0], Act::PointTo { x: place, y: 800 });
+        }
     }
 
     #[test]
