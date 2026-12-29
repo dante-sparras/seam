@@ -11,7 +11,7 @@ use seam_core::{
     Presence, RealAct, Screenshot, Shared, USUAL_IDLE_TIME,
 };
 use seam_input::{PersonWatch, RealInput, Rules, Trouble, WindowsHands};
-use seam_net::{Answering, RemoteAnswer, RemoteReply, ShareStream, ThisComputer};
+use seam_net::{Answering, ClipboardRequest, RemoteAnswer, RemoteReply, ShareStream, ThisComputer};
 use seam_screen::{Picture, take_picture};
 
 use crate::{
@@ -54,6 +54,14 @@ impl ThisComputer for SignedInComputer {
             if let Some(sharing) = sharing {
                 sharing.be_shared_by(stream).await;
             }
+        })
+    }
+
+    fn share_clipboard(&self, with: ComputerId, request: ClipboardRequest) -> Answering {
+        let sharing = self.sharing.get().cloned();
+        Box::pin(async move {
+            let sharing = sharing.ok_or(Obstacle::NoAnswer)?;
+            sharing.share_clipboard(with, request).await
         })
     }
 
@@ -145,6 +153,10 @@ impl ThisComputer for Overseen {
 
     fn be_shared_by(&self, stream: ShareStream) -> BeingShared {
         self.computer.be_shared_by(stream)
+    }
+
+    fn share_clipboard(&self, with: ComputerId, request: ClipboardRequest) -> Answering {
+        self.computer.share_clipboard(with, request)
     }
 
     fn take_screenshot(&self, agent: Agent, monitor: Option<u32>) -> Answering {

@@ -8,23 +8,32 @@ use std::{
     time::{Duration, Instant},
 };
 
-use seam_core::{ComputerId, CrossingSettings, Instance, Layout, PermissionStore};
+use seam_clipboard::WindowsClipboard;
+use seam_core::{ComputerId, CrossingSettings, Instance, Layout, Obstacle, PermissionStore};
 use seam_input::PersonWatch;
 use seam_ipc::{
     Endpoint, ServiceReply, ServiceRequest, ask, borrow_hands, current_session, read_message,
     write_message,
 };
-use seam_net::{Identity, Network, Sealed, ShareStream};
+use seam_net::{
+    ClipboardRequest, Identity, Network, RemoteAnswer, RemoteRequest, Sealed, ShareStream,
+};
 use seam_share::{
     News, Order, Packets, Reach, Rules, ToMain, ToOther, packed, program_that_shares_the_mouse,
 };
 use tokio::{
-    sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+    sync::{
+        mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
+        watch,
+    },
     task::{JoinHandle, spawn_blocking},
     time::{sleep, timeout},
 };
 
-use crate::choices::SharedChoices;
+use crate::{
+    choices::SharedChoices,
+    clipboard::{Copied, Shelf, packed as packed_clipboard, unpacked},
+};
 
 const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_secs(1);
 const PAUSE_BETWEEN_TRIES: Duration = Duration::from_secs(2);
@@ -42,6 +51,8 @@ pub struct Sharing {
     person: PersonWatch,
     next_line: AtomicU64,
     state: Mutex<State>,
+    pointer: watch::Sender<Option<ComputerId>>,
+    shelf: Arc<Shelf<WindowsClipboard>>,
 }
 
 #[derive(Default)]
@@ -122,11 +133,19 @@ impl Sharing {
             person,
             next_line: AtomicU64::new(1),
             state: Mutex::default(),
+            pointer: watch::Sender::default(),
+            shelf: Arc::new(Shelf::over(WindowsClipboard)),
         })
     }
 
     fn state(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn tell_where_the_pointer_is(&self, on: Option<ComputerId>) {
+        let is_away = on.is_some_and(|on| on != self.own);
+        self.person.is_at_another_computer(is_away);
+        self.pointer.send_replace(on);
     }
 
     pub fn problem(&self) -> Option<String> {
@@ -185,7 +204,7 @@ impl Sharing {
         let mut state = self.state();
         if state.reach.is_some() {
             state.start_over();
-            self.person.is_at_another_computer(false);
+            self.tell_where_the_pointer_is(None);
         }
         state.problem = None;
     }
@@ -230,7 +249,7 @@ impl Sharing {
             state.ask_the_service_again_at = Some(again);
             state.session
         };
-        self.person.is_at_another_computer(false);
+        self.tell_where_the_pointer_is(None);
         match lent {
             Some(pipe) => {
                 tokio::spawn(pass_on(pipe, obeyed, told));
@@ -289,8 +308,7 @@ impl Sharing {
                 }
                 News::PointerIsOn(on) => {
                     state.pointer_is_on = on;
-                    let is_away = on.is_some_and(|on| on != self.own);
-                    self.person.is_at_another_computer(is_away);
+                    self.tell_where_the_pointer_is(on);
                 }
                 News::Locked(is_locked) => state.is_locked = is_locked,
                 News::Reply { line, bytes } => {
@@ -310,7 +328,7 @@ impl Sharing {
         let mut state = self.state();
         if state.session == session {
             state.start_over();
-            self.person.is_at_another_computer(false);
+            self.tell_where_the_pointer_is(None);
         }
     }
 
@@ -435,6 +453,100 @@ impl Sharing {
                         });
                     }
                 }
+            }
+        }
+    }
+
+    pub async fn carry_the_clipboard(self: Arc<Self>) {
+        let mut pointer = self.pointer.subscribe();
+        let mut was_on = self.own;
+        while pointer.changed().await.is_ok() {
+            let is_on = pointer.borrow_and_update().unwrap_or(self.own);
+            if is_on == was_on || !self.shares_the_clipboard() {
+                was_on = is_on;
+                continue;
+            }
+            self.bring_the_clipboard_from(was_on).await;
+            was_on = is_on;
+            if is_on != self.own
+                && let Some(number) = self.shelf.offer_to(is_on)
+            {
+                let sharing = Arc::clone(&self);
+                tokio::spawn(async move {
+                    let offer = RemoteRequest::Clipboard(ClipboardRequest::Offered { number });
+                    if sharing.network.ask(is_on, &offer).await.is_ok() {
+                        sharing.shelf.is_put_on(is_on, number);
+                    }
+                });
+            }
+        }
+    }
+
+    async fn bring_the_clipboard_from(&self, was_on: ComputerId) {
+        let shelf = Arc::clone(&self.shelf);
+        if was_on == self.own {
+            let _ = spawn_blocking(move || {
+                shelf.copied_here().map(|copied| shelf.keep(copied, was_on))
+            })
+            .await;
+            return;
+        }
+        let request = RemoteRequest::Clipboard(ClipboardRequest::Copied);
+        let Ok(answer) = self.network.ask(was_on, &request).await else {
+            return;
+        };
+        let Some(contents) = unpacked(answer) else {
+            return;
+        };
+        let _ = spawn_blocking(move || {
+            if shelf.keep(Copied::New(contents), was_on)
+                && let Some(latest) = shelf.latest()
+            {
+                let _ = shelf.put_here(&latest);
+            }
+        })
+        .await;
+    }
+
+    fn shares_the_clipboard(&self) -> bool {
+        let choices = self.choices.current();
+        let choices = choices.borrow();
+        choices.is_on && choices.crossing.shares_clipboard
+    }
+
+    pub async fn share_clipboard(
+        &self,
+        with: ComputerId,
+        request: ClipboardRequest,
+    ) -> Result<RemoteAnswer, Obstacle> {
+        let is_from_the_main_computer = self.choices.shown().main == Some(with);
+        let is_ours_to_give = matches!(request, ClipboardRequest::Take { .. });
+        if !self.shares_the_clipboard() || !(is_from_the_main_computer || is_ours_to_give) {
+            return Err(Obstacle::failed("the clipboard is not shared"));
+        }
+        let shelf = Arc::clone(&self.shelf);
+        match request {
+            ClipboardRequest::Take { number } => {
+                let contents = shelf.taken_by(with, number);
+                Ok(packed_clipboard(contents.as_deref()))
+            }
+            ClipboardRequest::Copied => {
+                let copied = spawn_blocking(move || shelf.copied_here()).await;
+                match copied
+                    .map_err(Obstacle::failed)?
+                    .map_err(Obstacle::failed)?
+                {
+                    Copied::New(contents) => Ok(packed_clipboard(Some(&contents))),
+                    Copied::NothingNew | Copied::NothingToShare => Ok(packed_clipboard(None)),
+                }
+            }
+            ClipboardRequest::Offered { number } => {
+                let take = RemoteRequest::Clipboard(ClipboardRequest::Take { number });
+                let taken = unpacked(self.network.ask(with, &take).await?);
+                let contents = taken.ok_or(Obstacle::NoAnswer)?;
+                let put = spawn_blocking(move || shelf.put_here(&contents)).await;
+                put.map_err(Obstacle::failed)?.map_err(Obstacle::failed)?;
+                Ok(packed_clipboard(None))
             }
         }
     }

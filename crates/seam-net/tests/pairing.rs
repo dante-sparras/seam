@@ -92,6 +92,10 @@ impl ThisComputer for Pretend {
         })
     }
 
+    fn share_clipboard(&self, _: ComputerId, _: seam_net::ClipboardRequest) -> Answering {
+        Box::pin(std::future::ready(Err(Obstacle::NoAnswer)))
+    }
+
     fn take_screenshot(&self, _: Agent, monitor: Option<u32>) -> Answering {
         Box::pin(async move {
             match monitor {

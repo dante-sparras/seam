@@ -1,6 +1,7 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
 mod choices;
+mod clipboard;
 mod config;
 mod console;
 mod log;
@@ -185,6 +186,7 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
     let sharing = Arc::clone(sharing.get_or_init(|| started));
     tokio::spawn(Arc::clone(&sharing).look_for_rivals());
     tokio::spawn(Arc::clone(&sharing).follow_choices());
+    tokio::spawn(Arc::clone(&sharing).carry_the_clipboard());
     tokio::spawn(follow_monitors(Arc::clone(&choices)));
     tokio::spawn(keep_choices_equal(
         Arc::clone(&network),

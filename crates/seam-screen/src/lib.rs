@@ -8,7 +8,7 @@ use thiserror::Error;
 pub use capture::PhysicalPixels;
 pub use capture::is_ordinary_desktop_shown;
 use capture::{copy_pixels, found_monitors, unnumbered_monitors};
-use encode::png_from_bgrx;
+pub use encode::png_from_bgrx;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Picture {

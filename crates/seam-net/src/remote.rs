@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 use crate::share::ShareStream;
 
 pub const LONGEST_WAIT_FOR_THE_PERSON: Duration = Duration::from_secs(60);
+const TIME_FOR_A_LARGE_PICTURE: Duration = Duration::from_secs(30);
 const TIME_FOR_THE_LONGEST_TEXT: Duration = Duration::from_secs(85);
 pub(crate) const TIME_ON_THE_WAY: Duration = Duration::from_secs(1);
 
@@ -22,6 +23,7 @@ pub enum RemoteRequest {
     Agree(Box<Shared>),
     Share,
     Pointer,
+    Clipboard(ClipboardRequest),
     Screenshot {
         agent: AgentName,
         monitor: Option<u32>,
@@ -41,12 +43,26 @@ pub enum RemoteRequest {
     },
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ClipboardRequest {
+    Offered { number: u64 },
+    Take { number: u64 },
+    Copied,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Clip {
+    pub text: Option<u32>,
+    pub image: Option<u32>,
+}
+
 impl RemoteRequest {
     pub fn needs(&self) -> Option<Permission> {
         match self {
-            Self::Agree(_) => None,
+            Self::Agree(_) | Self::Clipboard(ClipboardRequest::Take { .. }) => None,
             Self::Check { permission } => Some(*permission),
-            Self::Share => Some(Permission::Share),
+            Self::Share | Self::Clipboard(_) => Some(Permission::Share),
             Self::Presence | Self::Pointer | Self::Screenshot { .. } | Self::Look { .. } => {
                 Some(Permission::See)
             }
@@ -57,7 +73,12 @@ impl RemoteRequest {
     pub(crate) fn is_short(&self) -> bool {
         matches!(
             self,
-            Self::Check { .. } | Self::Presence | Self::Pointer | Self::Agree(_) | Self::Share
+            Self::Check { .. }
+                | Self::Presence
+                | Self::Pointer
+                | Self::Agree(_)
+                | Self::Share
+                | Self::Clipboard(_)
         )
     }
 
@@ -77,6 +98,7 @@ impl RemoteRequest {
             Self::Screenshot { .. } | Self::Look { .. } | Self::Act { .. } => {
                 Duration::from_secs(15)
             }
+            Self::Clipboard(_) => TIME_FOR_A_LARGE_PICTURE,
             Self::UseRealInput { wait_seconds, .. } => {
                 LONGEST_WAIT_FOR_THE_PERSON.min(Duration::from_secs((*wait_seconds).into()))
                     + TIME_FOR_THE_LONGEST_TEXT
@@ -92,6 +114,7 @@ pub enum RemoteReply {
     Presence(Presence),
     Agreed(Box<Shared>),
     Pointer(Option<ComputerId>),
+    Clipboard(Option<Clip>),
     Screenshot(Screenshot),
     Seen(Seen),
     Done(Effect),
@@ -120,6 +143,7 @@ pub trait ThisComputer: Send + Sync + 'static {
     fn agree_with(&self, theirs: Shared) -> Shared;
     fn pointer_is_on(&self) -> Option<ComputerId>;
     fn be_shared_by(&self, stream: ShareStream) -> Pin<Box<dyn Future<Output = ()> + Send>>;
+    fn share_clipboard(&self, with: ComputerId, request: ClipboardRequest) -> Answering;
     fn take_screenshot(&self, agent: Agent, monitor: Option<u32>) -> Answering;
     fn look(&self, agent: Agent, look: Look) -> Answering;
     fn act(&self, agent: Agent, act: Act) -> Answering;

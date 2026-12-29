@@ -1049,6 +1049,7 @@ dependencies = [
  "anyhow",
  "clap",
  "jiff",
+ "seam-clipboard",
  "seam-control",
  "seam-core",
  "seam-input",
@@ -1083,6 +1084,15 @@ dependencies = [
  "serde",
  "serde_json",
  "tokio",
+ "windows",
+]
+
+[[package]]
+name = "seam-clipboard"
+version = "0.1.0"
+dependencies = [
+ "png",
+ "seam-screen",
  "windows",
 ]
 
