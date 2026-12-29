@@ -15,7 +15,9 @@ use windows::{
             SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
         },
         Storage::FileSystem::{FILE_APPEND_DATA, FILE_GENERIC_READ, FILE_GENERIC_WRITE},
-        System::Threading::{GetCurrentProcess, OpenProcessToken},
+        System::Threading::{
+            GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+        },
     },
     core::{HSTRING, PWSTR},
 };
@@ -50,18 +52,28 @@ impl Drop for LocalMemory {
     }
 }
 
-struct OwnedToken(HANDLE);
+struct OwnedHandle(HANDLE);
 
-impl Drop for OwnedToken {
+impl Drop for OwnedHandle {
     fn drop(&mut self) {
         let _ = unsafe { CloseHandle(self.0) };
     }
 }
 
 pub fn current_account() -> io::Result<Account> {
+    account_of(unsafe { GetCurrentProcess() })
+}
+
+pub fn account_of_process(process: u32) -> io::Result<Account> {
+    let process = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process) }?;
+    let process = OwnedHandle(process);
+    account_of(process.0)
+}
+
+fn account_of(process: HANDLE) -> io::Result<Account> {
     let mut handle = HANDLE::default();
-    unsafe { OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &mut handle) }?;
-    let token = OwnedToken(handle);
+    unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut handle) }?;
+    let token = OwnedHandle(handle);
 
     let mut size = 0;
     let _ = unsafe { GetTokenInformation(token.0, TokenUser, None, 0, &mut size) };

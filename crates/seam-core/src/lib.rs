@@ -2,6 +2,7 @@ mod computer;
 mod control;
 mod data_folder;
 mod durable;
+mod failure;
 mod instance;
 mod monitor;
 mod obstacle;
@@ -17,6 +18,7 @@ pub use control::{
 };
 pub use data_folder::{AGENT_LOG, OLDER_AGENT_LOG, data_folder};
 pub use durable::replace_file;
+pub use failure::{forget_failure, record_failure, recorded_failure};
 pub use instance::{Instance, InvalidInstance};
 pub use monitor::{Monitor, Screenshot};
 pub use obstacle::{LONGEST_REQUEST, LONGEST_SHORT_REQUEST, Obstacle};

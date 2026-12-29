@@ -17,6 +17,8 @@ $folder = Join-Path ([IO.Path]::GetTempPath()) "seam-drive-$PID"
 $report = Join-Path $folder 'window.json'
 $onLaptop = @('--on', $laptop, '--agent', 'Claude', '--instance', $desktop)
 $ctrl, $alt, $shift, $escape = 0x11, 0x12, 0x10, 0x1B
+$usual = 'ctrl+alt+shift+escape'
+$notThePersonsOwn = 'ctrl+alt+shift+f11'
 $secret = 'correct horse battery staple'
 
 function Start-Laptop {
@@ -36,12 +38,17 @@ try {
     $ownFolder = Join-Path $env:LOCALAPPDATA "Seam/$desktop"
     $null = New-Item -ItemType Directory -Path $ownFolder
     Set-Content -LiteralPath (Join-Path $ownFolder 'config.toml') -Value "[agents]`nstop_hotkey = `"ctrl+alt+shift+f12`""
+    if (-not $env:CI) {
+        $laptopFolder = Join-Path $env:LOCALAPPDATA "Seam/$laptop"
+        $null = New-Item -ItemType Directory -Path $laptopFolder
+        Set-Content -LiteralPath (Join-Path $laptopFolder 'config.toml') -Value "[agents]`nstop_hotkey = `"$notThePersonsOwn`""
+    }
     $null = Start-Program $app @('--instance', $desktop, '--name', $desktop, '--listen', '127.0.0.1:0')
     $laptopApp = Start-Laptop
     Wait-Until 'both apps running' {
         -not ($copies | Where-Object { (& $seam status --json --instance $_ | ConvertFrom-Json).app.state -ne 'running' })
     }
-    Wait-Until 'stop hotkey in the status' { (Get-AgentsLine) -eq 'may work. ctrl+alt+shift+escape stops them' }
+    Wait-Until 'stop hotkey in the status' { (Get-AgentsLine) -eq "may work. $($env:CI ? $usual : $notThePersonsOwn) stops them" }
     Assert-Equal 'No agent has used this computer' (& $seam log --instance $laptop) 'log before any agent'
 
     if ($isAdministrator -and $env:CI) {

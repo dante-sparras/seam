@@ -1,4 +1,3 @@
-mod failure;
 mod permissions;
 mod question;
 mod registration;

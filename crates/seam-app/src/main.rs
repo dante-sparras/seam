@@ -1,16 +1,20 @@
+#![cfg_attr(not(test), windows_subsystem = "windows")]
+
 mod config;
+mod console;
 mod log;
 mod oversight;
+mod sign_in;
 mod this_computer;
 
-use std::{net::SocketAddr, sync::Arc, time::Duration};
+use std::{net::SocketAddr, process::ExitCode, sync::Arc, time::Duration};
 
 use anyhow::Context;
 use clap::Parser;
 use seam_control::{BackgroundControl, CuaSettings};
 use seam_core::{
     ComputerId, ComputerName, Effect, Instance, Obstacle, PermissionStore, Presence,
-    USUAL_IDLE_TIME, data_folder,
+    USUAL_IDLE_TIME, data_folder, forget_failure, record_failure,
 };
 use seam_input::{PersonWatch, RealInput, WindowsHands};
 use seam_ipc::{
@@ -24,8 +28,10 @@ use seam_net::{
 
 use config::{ConfigFile, USUAL_STOP_HOTKEY};
 use oversight::Oversight;
+use seam_tray::{Choice, Tray};
+use sign_in::SignIn;
 use this_computer::{Overseen, SignedInComputer};
-use tokio::{task::JoinSet, time::sleep};
+use tokio::{sync::Notify, task::JoinSet, time::sleep};
 
 const PAUSE_BETWEEN_READS_OF_THE_CONFIG: Duration = Duration::from_secs(2);
 const PATIENCE_WITH_CUA_DRIVER: Duration = Duration::from_secs(12);
@@ -52,23 +58,80 @@ struct Arguments {
         help = "Where other computers reach this one. A loopback address keeps it off the network"
     )]
     listen: SocketAddr,
+    #[arg(
+        long,
+        help = "Show an icon in the tray also when this is not the default instance"
+    )]
+    tray_icon: bool,
+    #[arg(long, hide = true, help = "Windows started this at sign-in")]
+    at_sign_in: bool,
+}
+
+fn meant_instance() -> Instance {
+    let given = std::env::args().skip_while(|option| option != "--instance");
+    let named = given.skip(1).find_map(|name| name.parse().ok());
+    let named = named.or_else(|| std::env::var("SEAM_INSTANCE").ok()?.parse().ok());
+    named.unwrap_or_default()
 }
 
 #[tokio::main(flavor = "current_thread")]
-async fn main() -> anyhow::Result<()> {
+async fn main() -> ExitCode {
+    console::use_the_terminal_that_started_this();
+    let arguments = match Arguments::try_parse() {
+        Ok(arguments) => arguments,
+        Err(answer) => {
+            let _ = answer.print();
+            if answer.use_stderr() {
+                record(&meant_instance(), &answer.to_string());
+            }
+            return ExitCode::from(u8::try_from(answer.exit_code()).unwrap_or(1));
+        }
+    };
+    let instance = arguments.instance.clone();
+    match run(arguments).await {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(error) => {
+            let reason = format!("{error:#}");
+            record(&instance, &reason);
+            eprintln!("Error: {reason}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn record(instance: &Instance, reason: &str) {
+    if let Ok(folder) = data_folder(instance) {
+        record_failure(&folder, reason);
+    }
+}
+
+async fn run(arguments: Arguments) -> anyhow::Result<()> {
     let Arguments {
         instance,
         name,
         listen,
-    } = Arguments::parse();
+        tray_icon,
+        at_sign_in,
+    } = arguments;
+    let folder = data_folder(&instance)?;
+    let config = ConfigFile::in_folder(&folder);
+    let sign_in = Arc::new(SignIn::of(&instance)?);
+    if at_sign_in
+        && let Ok(choices) = config.read()
+        && !sign_in.is_wanted(choices.start_at_sign_in)
+    {
+        return Ok(sign_in.follow(choices.start_at_sign_in)?);
+    }
     let endpoint = Endpoint::app(&instance, &current_account()?);
     let listener =
         Listener::bind(&endpoint).with_context(|| format!("cannot start instance {instance}"))?;
     let person = PersonWatch::start()?;
-    let folder = data_folder(&instance)?;
-    let config = ConfigFile::in_folder(&folder);
     let oversight = Oversight::start(&folder)?;
-    tokio::spawn(follow_hotkey(config.clone(), Arc::clone(&oversight)));
+    tokio::spawn(follow_config(
+        config.clone(),
+        Arc::clone(&oversight),
+        Arc::clone(&sign_in),
+    ));
     let network = Arc::new(Network::start(Settings {
         folder: folder.clone(),
         name,
@@ -88,21 +151,72 @@ async fn main() -> anyhow::Result<()> {
             },
         }),
     })?);
-    listener
-        .serve(move |request| {
-            let network = Arc::clone(&network);
-            let (person, config) = (person.clone(), config.clone());
-            let oversight = Arc::clone(&oversight);
-            async move { answer(&network, &person, &config, &oversight, request).await }
-        })
-        .await?;
+    let quit = Arc::new(Notify::new());
+    let tray = (instance.is_default() || tray_icon)
+        .then(|| show_in_tray(&instance, &oversight, &quit))
+        .transpose()?;
+    forget_failure(&folder)?;
+    let answering = Arc::clone(&network);
+    let serving = listener.serve(move |request| {
+        let network = Arc::clone(&answering);
+        let (person, config) = (person.clone(), config.clone());
+        let (oversight, sign_in) = (Arc::clone(&oversight), Arc::clone(&sign_in));
+        async move { answer(&network, &person, &config, &oversight, &sign_in, request).await }
+    });
+    tokio::select! {
+        ended = serving => ended?,
+        () = quit.notified() => {
+            drop(tray);
+            network.stop().await;
+            let _ = forget_failure(&folder);
+            std::process::exit(0);
+        }
+    }
     Ok(())
 }
 
-async fn follow_hotkey(config: ConfigFile, oversight: Arc<Oversight>) {
+fn show_in_tray(
+    instance: &Instance,
+    oversight: &Arc<Oversight>,
+    quit: &Arc<Notify>,
+) -> anyhow::Result<Arc<Tray>> {
+    let name = if instance.is_default() {
+        "Seam".to_owned()
+    } else {
+        format!("Seam ({instance})")
+    };
+    let runtime = tokio::runtime::Handle::current();
+    let (chosen, quit) = (Arc::clone(oversight), Arc::clone(quit));
+    let tray = Arc::new(Tray::start(name, move |choice| {
+        let _in_runtime = runtime.enter();
+        match choice {
+            Choice::StopAgents => chosen.stop_agents(),
+            Choice::LetAgentsBack => chosen.let_agents_back(),
+            Choice::Quit => quit.notify_one(),
+        }
+    })?);
+    let (mut stops, shown) = (oversight.stops(), Arc::downgrade(&tray));
+    tokio::spawn(async move {
+        loop {
+            let are_stopped = *stops.borrow_and_update();
+            let Some(tray) = shown.upgrade() else { return };
+            tray.show(are_stopped);
+            drop(tray);
+            if stops.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+    Ok(tray)
+}
+
+async fn follow_config(config: ConfigFile, oversight: Arc<Oversight>, sign_in: Arc<SignIn>) {
     loop {
         match config.read() {
-            Ok(choices) => oversight.use_hotkey(&choices.stop_hotkey),
+            Ok(choices) => {
+                oversight.use_hotkey(&choices.stop_hotkey);
+                let _ = sign_in.follow(choices.start_at_sign_in);
+            }
             Err(_) if oversight.hotkey().working.is_none() => {
                 if let Ok(usual) = USUAL_STOP_HOTKEY.parse() {
                     oversight.use_hotkey(&usual);
@@ -119,6 +233,7 @@ async fn answer(
     person: &PersonWatch,
     config: &ConfigFile,
     oversight: &Oversight,
+    sign_in: &SignIn,
     request: AppRequest,
 ) -> Answered<AppReply> {
     let reply = match request {
@@ -130,6 +245,7 @@ async fn answer(
                 name: name.clone(),
                 id,
                 agents_are_stopped: oversight.are_stopped(),
+                starts_at_sign_in: sign_in.starts_seam(),
                 stop_hotkey: hotkey.working.map(|keys| keys.to_string()),
                 stop_hotkey_problem: hotkey.problem,
                 config_problem: config.idle_time().err(),

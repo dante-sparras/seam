@@ -19,13 +19,14 @@ crates/
 ├── seam-screen/    # monitors and pictures of them
 ├── seam-control/   # background control through cua-driver
 ├── seam-sign/      # the sign on the screen and the stop hotkey
+├── seam-tray/     # the icon in the tray and its menu
 ├── seam-input/     # the person's input told from an agent's, and real input for agents
 ├── seam-cli/       # seam.exe, what people and agents run
 ├── seam-app/       # runs as the signed-in person
 └── seam-service/   # runs as SYSTEM, and does only what the app cannot
 ```
 
-- Every program takes `--instance <name>`, so test copies stay apart from the person's own Seam. Always pass your own name when you start one, and start `seam-app` with `--listen 127.0.0.1:0`. Any other address announces it on the network and makes Windows ask about the firewall.
+- Every program takes `--instance <name>`, so test copies stay apart from the person's own Seam. Always pass your own name when you start one, and start `seam-app` with `--listen 127.0.0.1:0`. Any other address announces it on the network and makes Windows ask about the firewall. Without an instance name, `seam-app` registers itself to start at sign-in.
 - Run the service with `seam-service console`. `seam-service install` adds a real SYSTEM service, so run it only in CI or a virtual machine.
 - cua-driver runs only through `crates/seam-control`, which decides what agents can reach. Its other tools can end programs and read the clipboard, so add a typed command for each new thing agents may do.
 - What an agent can do with a command it can also do with a tool of `seam mcp`. Put the work in the module of the command and call it from `crates/seam-cli/src/mcp.rs`, so that both give the same answers. What only the person may decide, such as pairing and permissions, is never a tool.

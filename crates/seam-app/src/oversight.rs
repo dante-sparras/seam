@@ -184,12 +184,28 @@ impl Oversight {
     }
 
     fn hotkey_pressed(self: &Arc<Self>) {
+        self.change(|are_stopped| !are_stopped);
+    }
+
+    pub fn stop_agents(self: &Arc<Self>) {
+        self.change(|_| true);
+    }
+
+    pub fn let_agents_back(self: &Arc<Self>) {
+        self.change(|_| false);
+    }
+
+    pub fn stops(&self) -> watch::Receiver<bool> {
+        self.stopped.subscribe()
+    }
+
+    fn change(self: &Arc<Self>, next: impl Fn(bool) -> bool) {
         let press = self.presses.fetch_add(1, Ordering::Relaxed) + 1;
         let hotkey = self.hotkey().working.map(|keys| keys.to_string());
         let hotkey = hotkey.as_deref().unwrap_or("the hotkey");
         {
             let _nobody_else_changes_the_sign = self.at_work();
-            let are_stopped = !self.are_stopped();
+            let are_stopped = next(self.are_stopped());
             self.stopped.send_replace(are_stopped);
             self.told_to_wait().clear();
             let remembered = if are_stopped {

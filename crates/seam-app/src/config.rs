@@ -14,9 +14,17 @@ pub struct ConfigFile(PathBuf);
 #[serde(deny_unknown_fields)]
 struct Config {
     #[serde(default)]
+    app: App,
+    #[serde(default)]
     agents: Agents,
     #[serde(default, rename = "layout")]
     _layout_for_crossing: toml::Table,
+}
+
+#[derive(Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct App {
+    start_at_sign_in: Option<bool>,
 }
 
 #[derive(Default, Deserialize)]
@@ -29,6 +37,7 @@ struct Agents {
 pub struct Choices {
     pub idle_time: Duration,
     pub stop_hotkey: KeyCombination,
+    pub start_at_sign_in: Option<bool>,
 }
 
 impl ConfigFile {
@@ -79,6 +88,7 @@ impl ConfigFile {
         Ok(Choices {
             idle_time,
             stop_hotkey,
+            start_at_sign_in: config.app.start_at_sign_in,
         })
     }
 

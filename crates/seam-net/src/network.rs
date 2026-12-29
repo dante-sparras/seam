@@ -225,6 +225,12 @@ impl Network {
         }
     }
 
+    pub async fn stop(&self) {
+        let endpoint = &self.shared.secure.endpoint;
+        endpoint.close(DONE, b"stopped");
+        let _ = timeout(TIME_TO_SAY_GOODBYE, endpoint.wait_idle()).await;
+    }
+
     pub fn unpair(&self, computer: ComputerId) -> io::Result<bool> {
         let mut state = self.shared.state();
         state.unpaired_since_the_code.insert(computer);

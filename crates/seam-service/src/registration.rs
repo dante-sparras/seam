@@ -8,6 +8,7 @@ use std::{
 use anyhow::{Context, bail};
 use seam_core::{
     Instance, PermissionStore, SERVICE_PROGRAM, folder_only_administrators_can_change,
+    forget_failure, recorded_failure,
 };
 use windows::Win32::Foundation::ERROR_SERVICE_DOES_NOT_EXIST;
 use windows_service::{
@@ -17,8 +18,6 @@ use windows_service::{
     },
     service_manager::{ServiceManager, ServiceManagerAccess},
 };
-
-use crate::failure;
 
 const TIME_TO_CHANGE: Duration = Duration::from_secs(10);
 const PAUSE: Duration = Duration::from_millis(100);
@@ -46,7 +45,7 @@ pub fn install(instance: &Instance) -> anyhow::Result<()> {
     if installed.is_err() {
         let _ = unregister(&manager, instance);
         let _ = remove_when_unlocked(|| fs::remove_file(folder.join(SERVICE_PROGRAM)));
-        let _ = failure::forget_in(&folder);
+        let _ = forget_failure(&folder);
         let _ = fs::remove_dir(&folder);
     }
     installed
@@ -82,7 +81,7 @@ fn copy_and_register(
         ServiceState::Running => Ok(true),
         ServiceState::Stopped => bail!(
             "the service stopped while starting: {}",
-            failure::recorded_in(folder)
+            recorded_failure(folder).unwrap_or_else(|| "it gave no reason".to_owned())
         ),
         _ => Ok(false),
     })

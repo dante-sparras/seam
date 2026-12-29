@@ -12,4 +12,5 @@ Every user-facing feature, with the driver that proves it. CI runs every driver.
 | [permissions](permissions.md) | Decides what each paired computer may do to this one |
 | [real-input](real-input.md) | Uses the real mouse and keyboard while the person is idle |
 | [screenshot](screenshot.md) | Saves a picture of a paired computer's screen |
+| [start](start.md) | Starts Seam at sign-in, in the tray, and apart from the terminal |
 | [status](status.md) | Asks whether Seam's app and service are running on this computer |
