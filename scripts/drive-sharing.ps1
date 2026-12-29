@@ -31,10 +31,9 @@ function Move-Mouse([int] $X, [int] $Y) {
 }
 
 function Start-AsNormalUser([string] $Copy, [int] $Port) {
-    $line = "\`"$app\`" --instance $Copy --name $Copy --listen 127.0.0.1:$Port"
-    $null = runas /trustlevel:0x20000 $line
+    $process = [Seam.Display]::StartAsNormalUser($app, "--instance $Copy --name $Copy --listen 127.0.0.1:$Port")
+    $started.Add((Get-Process -Id $process))
     Wait-Until "$Copy running as a normal user" { (& $seam status --json --instance $Copy | ConvertFrom-Json).app.state -eq 'running' }
-    $started.Add((Get-Process -Id (& $seam status --json --instance $Copy | ConvertFrom-Json).app.pid))
 }
 
 function Test-Reach([string] $Copy) { (& $seam sharing --json --instance $Copy | ConvertFrom-Json).reaches_administrator_programs }

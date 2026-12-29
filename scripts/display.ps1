@@ -181,6 +181,62 @@ namespace Seam
             return Hits(sign, int.Parse(middle[0]), int.Parse(middle[1]));
         }
 
+        [DllImport("advapi32", SetLastError = true)] static extern bool OpenProcessToken(IntPtr process, uint access, out IntPtr token);
+        [DllImport("advapi32", SetLastError = true)] static extern bool CreateRestrictedToken(IntPtr token, uint flags, uint sids, IntPtr disabled, uint privileges, IntPtr deleted, uint restricting, IntPtr restricted, out IntPtr made);
+        [DllImport("advapi32", SetLastError = true)] static extern bool SetTokenInformation(IntPtr token, int kind, IntPtr value, int length);
+        [DllImport("advapi32", SetLastError = true, CharSet = CharSet.Unicode)] static extern bool CreateProcessAsUserW(IntPtr token, string program, System.Text.StringBuilder line, IntPtr process, IntPtr thread, bool inherit, uint flags, IntPtr environment, string folder, ref Startup startup, out Started started);
+        [StructLayout(LayoutKind.Sequential)] struct Startup { public int Size; public IntPtr A, B, C; public int D, E, F, G, H, I, J, Flags; public short Show, K; public IntPtr L, M, N, O; }
+        [StructLayout(LayoutKind.Sequential)] struct Started { public IntPtr Process, Thread; public int Id, ThreadId; }
+
+        static void Require(bool worked) { if (!worked) { throw new System.ComponentModel.Win32Exception(Marshal.GetLastWin32Error()); } }
+
+        static void SetSid(IntPtr token, int kind, System.Security.Principal.SecurityIdentifier sid, int attributes)
+        {
+            var bytes = new byte[sid.BinaryLength];
+            sid.GetBinaryForm(bytes, 0);
+            int start = attributes == 0 ? IntPtr.Size : 2 * IntPtr.Size;
+            IntPtr memory = Marshal.AllocHGlobal(start + bytes.Length);
+            Marshal.WriteIntPtr(memory, memory + start);
+            if (attributes != 0) { Marshal.WriteIntPtr(memory, IntPtr.Size, (IntPtr)attributes); }
+            Marshal.Copy(bytes, 0, memory + start, bytes.Length);
+            Require(SetTokenInformation(token, kind, memory, start + bytes.Length));
+            Marshal.FreeHGlobal(memory);
+        }
+
+        static void LetThePersonOpen(IntPtr token, System.Security.Principal.SecurityIdentifier person)
+        {
+            var list = new System.Security.AccessControl.RawAcl(2, 2);
+            var system = new System.Security.Principal.SecurityIdentifier("S-1-5-18");
+            foreach (var each in new[] { person, system })
+            {
+                list.InsertAce(0, new System.Security.AccessControl.CommonAce(0, System.Security.AccessControl.AceQualifier.AccessAllowed, 0x10000000, each, false, null));
+            }
+            var bytes = new byte[list.BinaryLength];
+            list.GetBinaryForm(bytes, 0);
+            IntPtr memory = Marshal.AllocHGlobal(IntPtr.Size + bytes.Length);
+            Marshal.WriteIntPtr(memory, memory + IntPtr.Size);
+            Marshal.Copy(bytes, 0, memory + IntPtr.Size, bytes.Length);
+            Require(SetTokenInformation(token, 6, memory, IntPtr.Size + bytes.Length));
+            Marshal.FreeHGlobal(memory);
+        }
+
+        public static int StartAsNormalUser(string program, string arguments)
+        {
+            const uint AllAccess = 0xF01FF, WithoutAdministrator = 4 | 1, NoWindow = 0x08000000;
+            const int Owner = 4, Integrity = 25, IsIntegrity = 0x20;
+            IntPtr own, normal;
+            Require(OpenProcessToken((IntPtr)(-1), AllAccess, out own));
+            Require(CreateRestrictedToken(own, WithoutAdministrator, 0, IntPtr.Zero, 0, IntPtr.Zero, 0, IntPtr.Zero, out normal));
+            var person = System.Security.Principal.WindowsIdentity.GetCurrent().User;
+            SetSid(normal, Owner, person, 0);
+            LetThePersonOpen(normal, person);
+            SetSid(normal, Integrity, new System.Security.Principal.SecurityIdentifier("S-1-16-8192"), IsIntegrity);
+            var startup = new Startup { Size = Marshal.SizeOf(typeof(Startup)) };
+            Started started;
+            Require(CreateProcessAsUserW(normal, program, new System.Text.StringBuilder("\"" + program + "\" " + arguments), IntPtr.Zero, IntPtr.Zero, false, NoWindow, IntPtr.Zero, null, ref startup, out started));
+            return started.Id;
+        }
+
         public static void PressTogether(params byte[] keys)
         {
             foreach (var key in keys) { keybd_event(key, 0, 0, IntPtr.Zero); }
