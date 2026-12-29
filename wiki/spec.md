@@ -35,7 +35,7 @@ Sharing behaves like Synergy. Where this page is silent, match Synergy, using th
 
 ## The window
 
-Seam starts when the person signs in, sits in the tray, and keeps running when its window is closed. The window looks like a Windows 11 app and follows the person's light or dark mode and accent color. It has these pages:
+Seam starts when the person signs in, sits in the tray, and keeps running when its window is closed. The window looks like the Windows 11 Settings app, with its pages in a menu on the left, and follows the person's light or dark mode and accent color ([0010](adr/0010-the-window-is-built-with-windows-reactor.md)). It has these pages:
 
 - **Layout:** every computer as one block that shows its monitors at their real physical size, or by resolution and scaling when a monitor does not report its size. The person drags the blocks, which snap to each other, and chooses the main computer. The switch for sharing is here and in the tray. A change applies when the block is dropped, and can be undone. Clicking a block shows the computer's name on its real monitors. Computers that are off are grey.
 - **Computers:** pair and remove computers, and see and change what each may do here. Changing that still needs an administrator and Seam's own question.
@@ -117,6 +117,5 @@ v1 is done when both are true:
 
 ## Open questions
 
-- Which toolkit draws the window? A throwaway layout page in `windows-reactor` decides it, tested across monitors at 100% and 150%, and checked for telemetry. Slint is the fallback.
 - What answers other computers while nobody is signed in? The connection lives in the app, which runs only while the person is signed in. Settle in milestone 3.
 - How does background control reach windows run as administrator? cua-driver cannot when it runs as a normal user. Settle in milestone 3.

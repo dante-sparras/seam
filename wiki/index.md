@@ -16,6 +16,7 @@ This page indexes the project's knowledge.
 - [0007](adr/0007-no-sign-in-feature.md): no sign-in feature and no password handling
 - [0008](adr/0008-computers-talk-over-quic-and-are-their-keys.md): one QUIC connection between paired computers, whose keys are their identities
 - [0009](adr/0009-the-shared-mouse-and-keyboard-need-their-own-permission.md): a computer approves the shared mouse and keyboard once, apart from pairing and from agents
+- [0010](adr/0010-the-window-is-built-with-windows-reactor.md): real Windows 11 controls through a preview library, in a program of its own
 
 ## Agent setup
 
