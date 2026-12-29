@@ -8,7 +8,7 @@ Windows keeps a normal program from hooking or sending input while a program tha
 
 ## Consequences
 
-- A program on the controlled computer cannot make the helper type or click, because it cannot seal messages as the main computer. It can hold back what the person really sent and hand it over later.
+- A program on the controlled computer cannot make the helper type or click, because it cannot seal messages as the main computer. It can hold back what the person really sent, move the pointer meanwhile as any program can, and hand a click over later. So it can choose where a real click lands.
 - A program there can also answer the main computer in place of the app, and read what the person types to that computer. It gets no administrator rights from that.
 - Where capturing is approved, any program of the person can ask for it, and see what is typed in administrator programs. The question says so.
 - A program that takes the key of the main computer's app can act as the main computer everywhere it has `share`.

@@ -3,7 +3,7 @@ use std::{
     io,
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU64, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
     },
     time::{Duration, Instant},
 };
@@ -33,6 +33,7 @@ use tokio::{
 use crate::{
     choices::SharedChoices,
     clipboard::{Copied, Shelf, packed as packed_clipboard, unpacked},
+    oversight::Oversight,
 };
 
 const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_secs(1);
@@ -53,6 +54,8 @@ pub struct Sharing {
     state: Mutex<State>,
     pointer: watch::Sender<Option<ComputerId>>,
     shelf: Arc<Shelf<WindowsClipboard>>,
+    shared_the_clipboard: AtomicBool,
+    oversight: Arc<Oversight>,
 }
 
 #[derive(Default)]
@@ -91,6 +94,7 @@ impl State {
     }
 
     fn stop_capturing(&mut self) {
+        self.is_locked = false;
         if self.is_capturing {
             self.is_capturing = false;
             self.order(Order::Capture(false));
@@ -123,6 +127,7 @@ impl Sharing {
         network: Arc<Network>,
         choices: Arc<SharedChoices>,
         person: PersonWatch,
+        oversight: Arc<Oversight>,
     ) -> Arc<Self> {
         Arc::new(Self {
             own: identity.id,
@@ -135,6 +140,8 @@ impl Sharing {
             state: Mutex::default(),
             pointer: watch::Sender::default(),
             shelf: Arc::new(Shelf::over(WindowsClipboard)),
+            shared_the_clipboard: AtomicBool::default(),
+            oversight,
         })
     }
 
@@ -186,6 +193,11 @@ impl Sharing {
         loop {
             let is_on = changes.borrow_and_update().is_on;
             links.borrow_and_update();
+            let shares = self.shares_the_clipboard();
+            if shares && !self.shared_the_clipboard.swap(shares, Ordering::Relaxed) {
+                self.shelf.leave_what_is_there();
+            }
+            self.shared_the_clipboard.store(shares, Ordering::Relaxed);
             if is_on {
                 self.reach_out().await;
                 self.start_or_stop_capturing();
@@ -337,10 +349,13 @@ impl Sharing {
         let is_main = layout.main == Some(self.own);
         let mut state = self.state();
         let rival = state.rival.filter(|_| is_main);
-        let wanted = (
-            Arc::clone(&layout),
-            self.choices.current().borrow().crossing.clone(),
-        );
+        let mut crossing = self.choices.current().borrow().crossing.clone();
+        crossing
+            .hotkeys
+            .retain(|hotkey| !self.oversight.is_stop_hotkey(&hotkey.keys));
+        let is_stop_hotkey = |keys: &_| self.oversight.is_stop_hotkey(keys);
+        crossing.lock_key = crossing.lock_key.filter(|keys| !is_stop_hotkey(keys));
+        let wanted = (Arc::clone(&layout), crossing);
         if state.arranged.as_ref() != Some(&wanted) {
             state.order(Order::Arrange {
                 own: self.own,
@@ -486,11 +501,15 @@ impl Sharing {
         let shelf = Arc::clone(&self.shelf);
         if was_on == self.own {
             let _ = spawn_blocking(move || {
-                shelf.copied_here().map(|copied| shelf.keep(copied, was_on))
+                if let Ok(copied) = shelf.copied_here() {
+                    shelf.keep(copied, was_on);
+                    shelf.has_arrived();
+                }
             })
             .await;
             return;
         }
+        let before = shelf.sequence();
         let request = RemoteRequest::Clipboard(ClipboardRequest::Copied);
         let Ok(answer) = self.network.ask(was_on, &request).await else {
             return;
@@ -498,14 +517,21 @@ impl Sharing {
         let Some(contents) = unpacked(answer) else {
             return;
         };
-        let _ = spawn_blocking(move || {
-            if shelf.keep(Copied::New(contents), was_on)
-                && let Some(latest) = shelf.latest()
-            {
-                let _ = shelf.put_here(&latest);
+        let has_arrived = spawn_blocking(move || {
+            if shelf.is_latest(&contents) {
+                return true;
             }
+            let is_here = shelf.put_here(&contents, before).unwrap_or(false);
+            if is_here {
+                shelf.keep(Copied::New(contents), was_on);
+            }
+            is_here
         })
         .await;
+        if has_arrived.unwrap_or(false) {
+            let arrived = RemoteRequest::Clipboard(ClipboardRequest::Arrived);
+            let _ = self.network.ask(was_on, &arrived).await;
+        }
     }
 
     fn shares_the_clipboard(&self) -> bool {
@@ -530,6 +556,10 @@ impl Sharing {
                 let contents = shelf.taken_by(with, number);
                 Ok(packed_clipboard(contents.as_deref()))
             }
+            ClipboardRequest::Arrived => {
+                shelf.has_arrived();
+                Ok(packed_clipboard(None))
+            }
             ClipboardRequest::Copied => {
                 let copied = spawn_blocking(move || shelf.copied_here()).await;
                 match copied
@@ -541,11 +571,12 @@ impl Sharing {
                 }
             }
             ClipboardRequest::Offered { number } => {
+                let before = shelf.sequence();
                 let take = RemoteRequest::Clipboard(ClipboardRequest::Take { number });
                 let taken = unpacked(self.network.ask(with, &take).await?);
                 let contents = taken.ok_or(Obstacle::NoAnswer)?;
-                let put = spawn_blocking(move || shelf.put_here(&contents)).await;
-                put.map_err(Obstacle::failed)?.map_err(Obstacle::failed)?;
+                let put = spawn_blocking(move || shelf.put_here(&contents, before)).await;
+                let _is_there = put.map_err(Obstacle::failed)?.map_err(Obstacle::failed)?;
                 Ok(packed_clipboard(None))
             }
         }

@@ -37,8 +37,8 @@ use crate::{
     main_side::{Effect, MainSide, Moved, Verdict},
     windows_input::{
         MARK_OF_THE_SHARED_POINTER, is_down, is_window_in_front_out_of_reach, keyboard_of,
-        layout_in_front, move_pointer_here, now, pointer, press_here, release_here, stay_awake,
-        toggles,
+        layout_in_front, move_pointer_here, now, pointer, press_a_key_that_does_nothing,
+        press_here, release_here, stay_awake, toggles,
     },
     wire::{Button, Stroke, ToOther},
 };
@@ -243,6 +243,7 @@ impl Hooked {
                 }
                 Effect::ReleaseHere(stroke) => release_here(&stroke),
                 Effect::HidePointer => (self.away)(true),
+                Effect::KeepMenusClosed => press_a_key_that_does_nothing(),
                 Effect::Locked(is_locked) => (self.locked)(is_locked),
                 Effect::ShowPointer => {
                     (self.away)(false);
@@ -330,6 +331,7 @@ impl Hooked {
         let key = (event.vkCode & 0xFF) as u16;
         self.remember(key, is_down);
         if event.scanCode == CONTROL_THAT_WINDOWS_ADDS_TO_ALTGR {
+            self.main().altgr(is_down);
             return if self.main().is_away() {
                 Verdict::Swallow
             } else {
@@ -338,6 +340,15 @@ impl Hooked {
         }
         let is_away = self.main().is_away();
         let layout = layout_in_front();
+        if is_down {
+            let mut main = self.main();
+            if !is_away {
+                main.forget_what_is_up(crate::windows_input::is_down);
+            }
+            if main.is_a_hotkey(key) {
+                main.knows_toggles(toggles());
+            }
+        }
         let stroke = Stroke {
             key,
             scan: event.scanCode as u16,

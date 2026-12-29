@@ -9,7 +9,7 @@ use windows::{
             ShowWindow, WM_SETICON,
         },
     },
-    core::{HSTRING, PCWSTR},
+    core::{HSTRING, w},
 };
 
 pub fn is_first_window_called(title: &str) -> bool {
@@ -21,7 +21,7 @@ pub fn is_first_window_called(title: &str) -> bool {
 }
 
 pub fn bring_to_front(title: &str) {
-    let found = unsafe { FindWindowW(PCWSTR::null(), &HSTRING::from(title)) };
+    let found = unsafe { FindWindowW(w!("WinUIDesktopWin32WindowClass"), &HSTRING::from(title)) };
     if let Ok(window) = found {
         let _ = unsafe { ShowWindow(window, SW_RESTORE) };
         let _ = unsafe { SetForegroundWindow(window) };

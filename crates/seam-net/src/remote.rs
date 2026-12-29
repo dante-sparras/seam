@@ -1,8 +1,8 @@
 use std::{pin::Pin, time::Duration};
 
 use seam_core::{
-    Act, Agent, AgentName, ComputerId, Effect, LONGEST_SHORT_REQUEST, Look, Obstacle, Permission,
-    Permissions, Presence, RealAct, Screenshot, Seen, Shared,
+    Act, Agent, AgentName, ComputerId, ComputerName, Effect, LONGEST_SHORT_REQUEST, Look, Obstacle,
+    Permission, Permissions, Presence, RealAct, Screenshot, Seen, Shared,
 };
 use serde::{Deserialize, Serialize};
 
@@ -51,6 +51,7 @@ pub enum ClipboardRequest {
     Offered { number: u64 },
     Take { number: u64 },
     Copied,
+    Arrived,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -154,7 +155,7 @@ pub trait ThisComputer: Send + Sync + 'static {
     fn agree_with(&self, theirs: Shared) -> Shared;
     fn pointer_is_on(&self) -> Option<ComputerId>;
     fn show_name(&self);
-    fn stop_agents(&self);
+    fn stop_agents(&self, for_computer: &ComputerName);
     fn be_shared_by(&self, stream: ShareStream) -> Pin<Box<dyn Future<Output = ()> + Send>>;
     fn share_clipboard(&self, with: ComputerId, request: ClipboardRequest) -> Answering;
     fn take_screenshot(&self, agent: Agent, monitor: Option<u32>) -> Answering;

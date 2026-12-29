@@ -63,7 +63,7 @@ impl ThisComputer for SignedInComputer {
         show_name_here(&self.name);
     }
 
-    fn stop_agents(&self) {}
+    fn stop_agents(&self, _: &ComputerName) {}
 
     fn share_clipboard(&self, with: ComputerId, request: ClipboardRequest) -> Answering {
         let sharing = self.sharing.get().cloned();
@@ -178,8 +178,8 @@ impl ThisComputer for Overseen {
         self.computer.show_name();
     }
 
-    fn stop_agents(&self) {
-        self.oversight.stop_agents();
+    fn stop_agents(&self, for_computer: &ComputerName) {
+        self.oversight.stop_agents_for(for_computer);
     }
 
     fn share_clipboard(&self, with: ComputerId, request: ClipboardRequest) -> Answering {

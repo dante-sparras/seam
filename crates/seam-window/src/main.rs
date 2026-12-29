@@ -9,7 +9,7 @@ mod talk;
 mod win32;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, VecDeque},
     time::Duration,
 };
 
@@ -54,6 +54,7 @@ pub enum Message {
     Look,
     Heard(Box<Result<Heard, String>>, u64),
     Done(Result<(), String>),
+    LayoutDone(Result<(), String>, Option<Box<Undo>>),
     Dismiss,
     Tab(Tab),
     Size(WindowSize),
@@ -77,6 +78,27 @@ pub enum Message {
     AskToRemove(Option<ComputerId>),
 }
 
+type Job = Box<dyn FnOnce(&Line) -> Message + Send>;
+
+#[derive(Clone)]
+pub struct Undo {
+    before: Layout,
+    also_the_main_computer: bool,
+}
+
+impl Undo {
+    fn of(before: &Layout, after: &Layout) -> Self {
+        let mut changed = before.clone();
+        changed
+            .computers
+            .retain(|computer, placed| after.computers.get(computer) != Some(placed));
+        Self {
+            before: changed,
+            also_the_main_computer: before.main != after.main,
+        }
+    }
+}
+
 pub struct Page {
     line: Line,
     pub heard: Option<Heard>,
@@ -85,7 +107,8 @@ pub struct Page {
     changes: u64,
     pub busy: usize,
     timer: Option<ComponentTimer>,
-    undo: Vec<Layout>,
+    undo: Vec<Undo>,
+    waiting: VecDeque<Job>,
     pub drag: Option<Drag>,
     pub selected: Option<ComputerId>,
     pub tab: Tab,
@@ -95,14 +118,13 @@ pub struct Page {
     pub destination: Option<usize>,
     pub asks_to_remove: Option<ComputerId>,
     pub is_pairing: bool,
-    pub known: BTreeSet<ComputerId>,
 }
 
 pub fn title_of(instance: &Instance) -> String {
     if instance.is_default() {
         "Seam".to_owned()
     } else {
-        format!("Seam ({instance}) window")
+        format!("Seam ({instance})")
     }
 }
 
@@ -130,10 +152,23 @@ impl Page {
         context: &ComponentContext<Self>,
         act: impl FnOnce(&Line) -> Result<(), String> + Send + 'static,
     ) {
+        self.start(context, Box::new(move |line| Message::Done(act(line))));
+    }
+
+    fn start(&mut self, context: &ComponentContext<Self>, job: Job) {
         self.changes += 1;
         self.busy += 1;
-        let line = self.line.clone();
-        context.spawn_background(move |_| Message::Done(act(&line)));
+        self.waiting.push_back(job);
+        if self.busy == 1 {
+            self.start_the_next(context);
+        }
+    }
+
+    fn start_the_next(&mut self, context: &ComponentContext<Self>) {
+        if let Some(job) = self.waiting.pop_front() {
+            let line = self.line.clone();
+            context.spawn_background(move |_| job(&line));
+        }
     }
 
     fn change_layout(&mut self, change: LayoutChange, context: &ComponentContext<Self>) {
@@ -152,8 +187,11 @@ impl Page {
                 left,
                 top,
             } => heard.layout.move_to(*computer, *left, *top),
-            LayoutChange::PutBack(before) => {
-                heard.layout.put_back(before);
+            LayoutChange::PutBack {
+                before,
+                also_the_main_computer,
+            } => {
+                heard.layout.put_back(before, *also_the_main_computer);
                 Ok(())
             }
             _ => Ok(()),
@@ -162,12 +200,13 @@ impl Page {
         if changed.is_err() || heard.layout == before {
             return;
         }
-        if !matches!(change, LayoutChange::PutBack(_)) {
-            self.undo.push(before);
-        }
-        self.act(context, move |line| {
-            line.tell(AppRequest::ChangeLayout(change))
-        });
+        let is_an_undo = matches!(change, LayoutChange::PutBack { .. });
+        let undo = (!is_an_undo).then(|| Undo::of(&before, &heard.layout));
+        let job = move |line: &Line| {
+            let done = line.tell(AppRequest::ChangeLayout(change));
+            Message::LayoutDone(done, undo.map(Box::new))
+        };
+        self.start(context, Box::new(job));
     }
 
     fn take_in(&mut self, heard: Result<Heard, String>) {
@@ -175,7 +214,7 @@ impl Page {
             Ok(heard) => {
                 self.is_reachable = true;
                 let ends = matches!(heard.pairing, Pairing::Idle);
-                if self.is_pairing && ends {
+                if self.is_pairing && ends && self.busy == 0 {
                     self.is_pairing = false;
                 }
                 let is_there =
@@ -206,6 +245,7 @@ impl Component for Page {
             busy: 0,
             timer: None,
             undo: Vec::new(),
+            waiting: VecDeque::new(),
             drag: None,
             selected: None,
             tab: Tab::Layout,
@@ -218,7 +258,6 @@ impl Component for Page {
             destination: Some(1),
             asks_to_remove: None,
             is_pairing: false,
-            known: BTreeSet::new(),
         };
         page.look(context);
         let _is_told = context.run_window(|window| {
@@ -239,12 +278,19 @@ impl Component for Page {
                 }
                 self.timer = Some(context.set_timeout(PAUSE_BETWEEN_LOOKS, Message::Look));
             }
+            Message::LayoutDone(done, undo) => {
+                if done.is_ok() {
+                    self.undo.extend(undo.map(|undo| *undo));
+                }
+                self.update(Message::Done(done), context);
+            }
             Message::Done(done) => {
                 self.busy = self.busy.saturating_sub(1);
                 self.changes += 1;
                 if let Err(problem) = done {
                     self.trouble = Some(problem);
                 }
+                self.start_the_next(context);
             }
             Message::Dismiss => self.trouble = None,
             Message::Tab(tab) => {
@@ -291,8 +337,16 @@ impl Component for Page {
                 });
             }
             Message::Undo => {
-                if let Some(before) = self.undo.pop() {
-                    self.change_layout(LayoutChange::PutBack(before), context);
+                if let Some(Undo {
+                    before,
+                    also_the_main_computer,
+                }) = self.undo.pop()
+                {
+                    let change = LayoutChange::PutBack {
+                        before,
+                        also_the_main_computer,
+                    };
+                    self.change_layout(change, context);
                 }
             }
             Message::Change(change) => self.change_layout(change, context),
@@ -398,11 +452,7 @@ impl Component for Page {
                     max_height: None,
                 }),
         );
-        let bar = TitleBar::new().title(if instance.is_default() {
-            "Seam".to_owned()
-        } else {
-            format!("Seam ({instance})")
-        });
+        let bar = TitleBar::new().title(title_of(instance));
         Grid::new()
             .rows([GridLength::Auto, GridLength::STAR])
             .children((bar, Border::new().grid_row(1).content(self.menu(context))))

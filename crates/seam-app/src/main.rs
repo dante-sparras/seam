@@ -183,6 +183,7 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
         Arc::clone(&network),
         Arc::clone(&choices),
         person.clone(),
+        Arc::clone(&oversight),
     );
     let sharing = Arc::clone(sharing.get_or_init(|| started));
     tokio::spawn(Arc::clone(&sharing).look_for_rivals());
@@ -249,10 +250,13 @@ fn show_in_tray(
             Choice::OpenWindow => open_window(&of),
             Choice::Share(is_on) => {
                 let rival = is_on.then(program_that_shares_the_mouse).flatten();
-                if rival.is_none() && sharing.turn(is_on).is_ok() {
-                    return;
+                let turned = match rival {
+                    Some(rival) => Err(format!("{rival} is running here and shares the mouse")),
+                    None => sharing.turn(is_on),
+                };
+                if let Err(problem) = turned {
+                    chosen.say(&format!("Sharing stays off. {problem}"));
                 }
-                open_window(&of);
             }
             Choice::StopAgents => chosen.stop_agents(),
             Choice::LetAgentsBack => chosen.let_agents_back(),
@@ -341,7 +345,7 @@ async fn follow_config(config: ConfigFile, oversight: Arc<Oversight>, sign_in: A
             Ok(choices) => follow(&choices, &oversight, &sign_in),
             Err(_) if oversight.hotkey().working.is_none() => {
                 if let Ok(usual) = USUAL_STOP_HOTKEY.parse() {
-                    oversight.use_hotkey(&usual);
+                    let _ = oversight.use_hotkey(&usual);
                 }
             }
             Err(_) => {}
@@ -351,7 +355,7 @@ async fn follow_config(config: ConfigFile, oversight: Arc<Oversight>, sign_in: A
 }
 
 fn follow(choices: &Choices, oversight: &Oversight, sign_in: &SignIn) {
-    oversight.use_hotkey(&choices.stop_hotkey);
+    oversight.use_hotkey_or_the_usual(&choices.stop_hotkey);
     let _ = sign_in.follow(choices.start_at_sign_in);
 }
 
@@ -497,15 +501,19 @@ async fn answer(here: Here<'_>, request: AppRequest) -> Answered<AppReply> {
             AppReply::Unpaired(unpaired.map_err(|error| error.to_string()))
         }
         AppRequest::ChangeConfig(change) => {
-            let changed = config.change(&change);
+            let before = oversight.hotkey().working;
+            let tried = match &change {
+                ConfigChange::StopHotkey(keys) => oversight.use_hotkey(keys),
+                _ => Ok(()),
+            };
+            let changed = tried.and_then(|()| config.change(&change));
+            if let (Err(_), Some(before)) = (&changed, before) {
+                let _ = oversight.use_hotkey(&before);
+            }
             if let (Ok(()), Ok(choices)) = (&changed, config.read()) {
                 follow(&choices, oversight, sign_in);
             }
-            let problem = oversight.hotkey().problem;
-            AppReply::ConfigChanged(match (changed, change, problem) {
-                (Ok(()), ConfigChange::StopHotkey(_), Some(problem)) => Err(problem),
-                (changed, ..) => changed,
-            })
+            AppReply::ConfigChanged(changed)
         }
         AppRequest::Agents => AppReply::Agents(AgentsHere {
             are_stopped: oversight.are_stopped(),
@@ -545,12 +553,17 @@ async fn answer(here: Here<'_>, request: AppRequest) -> Answered<AppReply> {
             };
             AppReply::SharingTurned(turned.map(|()| sharing_now(choices, sharing)))
         }
+        AppRequest::ChangeCrossing(CrossingChange::Hotkey { keys, to: Some(_) })
+            if oversight.is_stop_hotkey(&keys) =>
+        {
+            AppReply::SharingTurned(Err(format!("{keys} already stops agents")))
+        }
         AppRequest::ChangeCrossing(change) => {
             let changed = choices.change_crossing(|crossing| {
                 match change {
                     CrossingChange::Delay { milliseconds } => crossing.wait(milliseconds)?,
                     CrossingChange::DoubleTap(is_needed) => crossing.needs_double_tap = is_needed,
-                    CrossingChange::LockKey(keys) => crossing.lock_key = keys,
+                    CrossingChange::LockKey(keys) => crossing.set_lock_key(keys)?,
                     CrossingChange::Hotkey { keys, to } => crossing.set_hotkey(keys, to)?,
                     CrossingChange::Clipboard(is_shared) => crossing.shares_clipboard = is_shared,
                 }
@@ -576,8 +589,11 @@ async fn answer(here: Here<'_>, request: AppRequest) -> Answered<AppReply> {
                     side,
                     other,
                 } => layout.move_beside(computer, side, other),
-                LayoutChange::PutBack(before) => {
-                    layout.put_back(&before);
+                LayoutChange::PutBack {
+                    before,
+                    also_the_main_computer,
+                } => {
+                    layout.put_back(&before, also_the_main_computer);
                     Ok(())
                 }
                 LayoutChange::TakeOut { computer } => {

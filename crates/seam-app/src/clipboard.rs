@@ -16,6 +16,7 @@ pub struct Shelf<C> {
 #[derive(Default)]
 struct State {
     known: u32,
+    given: Option<u32>,
     latest: Option<Arc<Contents>>,
     number: u64,
     has: HashMap<ComputerId, u64>,
@@ -45,46 +46,63 @@ impl<C: Clipboard> Shelf<C> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    pub fn sequence(&self) -> u32 {
+        self.clipboard.sequence()
+    }
+
+    pub fn leave_what_is_there(&self) {
+        let sequence = self.clipboard.sequence();
+        let mut state = self.state();
+        (state.known, state.latest) = (sequence, None);
+    }
+
     pub fn copied_here(&self) -> io::Result<Copied> {
         let sequence = self.clipboard.sequence();
         if self.state().known == sequence {
             return Ok(Copied::NothingNew);
         }
         let contents = self.clipboard.read()?;
-        self.state().known = sequence;
+        let mut state = self.state();
         if contents.is_empty() || !contents.is_small_enough() {
+            state.known = sequence;
             return Ok(Copied::NothingToShare);
         }
+        state.given = Some(sequence);
         Ok(Copied::New(contents))
     }
 
-    pub fn put_here(&self, contents: &Contents) -> io::Result<()> {
-        let sequence = self.clipboard.write(contents)?;
-        self.state().known = sequence;
-        Ok(())
+    pub fn has_arrived(&self) {
+        let mut state = self.state();
+        if let Some(given) = state.given.take() {
+            state.known = given;
+        }
     }
 
-    pub fn keep(&self, copied: Copied, from: ComputerId) -> bool {
+    pub fn put_here(&self, contents: &Contents, unless_changed_since: u32) -> io::Result<bool> {
+        let written = self.clipboard.write(contents, unless_changed_since)?;
+        if let Some(sequence) = written {
+            self.state().known = sequence;
+        }
+        Ok(written.is_some())
+    }
+
+    pub fn is_latest(&self, contents: &Contents) -> bool {
+        self.state().latest.as_deref() == Some(contents)
+    }
+
+    pub fn keep(&self, copied: Copied, from: ComputerId) {
         let mut state = self.state();
         match copied {
-            Copied::NothingNew => false,
-            Copied::NothingToShare => {
-                state.latest = None;
-                false
-            }
-            Copied::New(contents) if state.latest.as_deref() == Some(&contents) => false,
+            Copied::NothingNew => {}
+            Copied::NothingToShare => state.latest = None,
+            Copied::New(contents) if state.latest.as_deref() == Some(&contents) => {}
             Copied::New(contents) => {
                 state.number += 1;
                 state.latest = Some(Arc::new(contents));
                 let number = state.number;
                 state.has.insert(from, number);
-                true
             }
         }
-    }
-
-    pub fn latest(&self) -> Option<Arc<Contents>> {
-        self.state().latest.clone()
     }
 
     pub fn offer_to(&self, computer: ComputerId) -> Option<u64> {
@@ -178,10 +196,13 @@ mod tests {
             Ok(self.0.lock().unwrap().1.clone())
         }
 
-        fn write(&self, contents: &Contents) -> io::Result<u32> {
+        fn write(&self, contents: &Contents, unless: u32) -> io::Result<Option<u32>> {
             let mut held = self.0.lock().unwrap();
+            if held.0 != unless {
+                return Ok(None);
+            }
             *held = (held.0 + 1, contents.clone());
-            Ok(held.0)
+            Ok(Some(held.0))
         }
     }
 
@@ -193,18 +214,20 @@ mod tests {
     }
 
     fn person_copies(shelf: &Shelf<Pretend>, contents: &Contents) {
-        shelf.clipboard.write(contents).unwrap();
+        let now = shelf.sequence();
+        shelf.clipboard.write(contents, now).unwrap();
     }
 
     fn leave(main: &Shelf<Pretend>, to: ComputerId) -> Option<u64> {
         main.keep(main.copied_here().unwrap(), DESKTOP);
+        main.has_arrived();
         main.offer_to(to)
     }
 
     #[test]
     fn what_was_copied_before_seam_started_stays_where_it_is() {
         let clipboard = Pretend::default();
-        clipboard.write(&text("old")).unwrap();
+        clipboard.write(&text("old"), 0).unwrap();
         let main = Shelf::over(clipboard);
 
         assert_eq!(leave(&main, LAPTOP), None);
@@ -234,15 +257,46 @@ mod tests {
             Shelf::over(Pretend::default()),
             Shelf::over(Pretend::default()),
         );
-        laptop.put_here(&text("from the desktop")).unwrap();
+        assert!(laptop.put_here(&text("from the desktop"), 0).unwrap());
         assert_eq!(laptop.copied_here().unwrap(), Copied::NothingNew);
         person_copies(&laptop, &text("from the laptop"));
 
-        assert!(main.keep(laptop.copied_here().unwrap(), LAPTOP));
-        main.put_here(&main.latest().unwrap()).unwrap();
+        main.keep(laptop.copied_here().unwrap(), LAPTOP);
+        assert!(main.put_here(&text("from the laptop"), 0).unwrap());
 
         assert_eq!(leave(&main, LAPTOP), None);
         assert!(leave(&main, TABLET).is_some());
+    }
+
+    #[test]
+    fn a_copy_is_given_again_until_it_has_arrived() {
+        let laptop = Shelf::over(Pretend::default());
+        person_copies(&laptop, &text("one"));
+
+        for _ in 0..2 {
+            assert_eq!(laptop.copied_here().unwrap(), Copied::New(text("one")));
+        }
+        laptop.has_arrived();
+        assert_eq!(laptop.copied_here().unwrap(), Copied::NothingNew);
+    }
+
+    #[test]
+    fn what_the_person_copied_meanwhile_is_not_overwritten() {
+        let main = Shelf::over(Pretend::default());
+        let before = main.sequence();
+        person_copies(&main, &text("newer"));
+
+        assert!(!main.put_here(&text("older"), before).unwrap());
+        assert_eq!(main.copied_here().unwrap(), Copied::New(text("newer")));
+    }
+
+    #[test]
+    fn what_was_copied_while_sharing_was_off_stays() {
+        let main = Shelf::over(Pretend::default());
+        person_copies(&main, &text("private"));
+        main.leave_what_is_there();
+
+        assert_eq!(leave(&main, LAPTOP), None);
     }
 
     #[test]

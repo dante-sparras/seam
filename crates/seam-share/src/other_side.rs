@@ -62,7 +62,8 @@ impl OtherSide {
                 let mut acts = self.let_go();
                 self.is_here = true;
                 self.visit = visit;
-                acts.push(Act::PointTo { x: at.x, y: at.y });
+                let (x, y) = self.kept_on_a_monitor(layout, (at.x, at.y));
+                acts.push(Act::PointTo { x, y });
                 acts.push(Act::Toggle(toggles));
                 acts
             }
@@ -239,6 +240,24 @@ mod tests {
         }
 
         assert!((1_043..=1_045).contains(&x), "{x}");
+    }
+
+    #[test]
+    fn the_pointer_comes_in_on_a_real_monitor_whatever_the_main_computer_says() {
+        let mut laptop = OtherSide::new(LAPTOP);
+        let enter = ToOther::Enter {
+            visit: 1,
+            at: Spot {
+                monitor: 1,
+                x: 7777,
+                y: 8888,
+            },
+            toggles: Toggles::default(),
+        };
+
+        let acts = laptop.receive(enter, &desk(), at(0, 0));
+
+        assert_eq!(acts[0], Act::PointTo { x: 2559, y: 1599 });
     }
 
     #[test]

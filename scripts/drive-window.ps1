@@ -26,7 +26,7 @@ $element = [Windows.Automation.AutomationElement]
 $left, $enter = 0x25, 0x0D
 
 function Get-Window {
-    $title = [Windows.Automation.PropertyCondition]::new($element::NameProperty, "Seam ($here) window")
+    $title = [Windows.Automation.PropertyCondition]::new($element::NameProperty, "Seam ($here)")
     $element::RootElement.FindFirst('Children', $title)
 }
 
@@ -168,7 +168,7 @@ try {
     Wait-Until 'reason shown after a no' { $null -ne (Find-Element 'trouble') }
 
     [Seam.Display]::Focus([IntPtr] (Get-Window).Current.NativeWindowHandle)
-    $listed = (& $seam windows @fromOther --json | ConvertFrom-Json).windows | Where-Object title -EQ "Seam ($here) window"
+    $listed = (& $seam windows @fromOther --json | ConvertFrom-Json).windows | Where-Object title -EQ "Seam ($here)"
     Assert-Equal $true ($null -ne $listed) 'window being listed for agents'
     $x, $y = Get-MiddleOf 'pair-wait'
     foreach ($try in @('press', '--window', $listed.id, 'f5'), @('elements', '--window', $listed.id), @('click', '--at', "$x,$y"), @('real', 'click', '--at', "$x,$y", '--wait', '10'), @('real', 'press', 'tab', '--wait', '10')) {

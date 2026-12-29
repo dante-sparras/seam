@@ -46,9 +46,11 @@ impl Page {
                 Ok(())
             }
             CrossingChange::LockKey(keys) => {
-                crossing.lock_key = keys;
-                self.drafts.remove(&Field::LockKey);
-                Ok(())
+                let set = crossing.set_lock_key(keys);
+                if set.is_ok() {
+                    self.drafts.remove(&Field::LockKey);
+                }
+                set
             }
             CrossingChange::Hotkey { keys, to } => {
                 let set = crossing.set_hotkey(keys, to);

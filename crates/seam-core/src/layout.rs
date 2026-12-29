@@ -207,15 +207,17 @@ impl Layout {
         Ok(())
     }
 
-    pub fn put_back(&mut self, before: &Self) {
+    pub fn put_back(&mut self, before: &Self, also_the_main_computer: bool) {
         for (computer, was) in &before.computers {
             if let Some(placed) = self.computers.get_mut(computer) {
                 (placed.left, placed.top) = (was.left, was.top);
                 placed.is_left_out = was.is_left_out;
             }
         }
-        let is_known = |main: &ComputerId| self.computers.contains_key(main);
-        self.main = before.main.filter(is_known);
+        if also_the_main_computer {
+            let is_known = |main: &ComputerId| self.computers.contains_key(main);
+            self.main = before.main.filter(is_known);
+        }
         let main = self.main.and_then(|main| self.computers.get_mut(&main));
         if let Some(main) = main {
             main.is_left_out = false;

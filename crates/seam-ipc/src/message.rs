@@ -197,7 +197,10 @@ pub enum LayoutChange {
     TakeOut {
         computer: ComputerId,
     },
-    PutBack(Layout),
+    PutBack {
+        before: Layout,
+        also_the_main_computer: bool,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

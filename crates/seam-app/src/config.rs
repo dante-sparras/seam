@@ -1,4 +1,9 @@
-use std::{fs, io, path::PathBuf, time::Duration};
+use std::{
+    fs, io,
+    path::PathBuf,
+    sync::{Arc, Mutex, PoisonError},
+    time::Duration,
+};
 
 use seam_core::{InvalidKeys, Key, KeyCombination, USUAL_IDLE_TIME, replace_file};
 use seam_ipc::ConfigChange;
@@ -10,7 +15,7 @@ const LONGEST_IDLE_SECONDS: u64 = 3600;
 pub const USUAL_STOP_HOTKEY: &str = "ctrl+alt+shift+escape";
 
 #[derive(Clone)]
-pub struct ConfigFile(PathBuf);
+pub struct ConfigFile(PathBuf, Arc<Mutex<()>>);
 
 #[derive(Default, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -44,7 +49,7 @@ pub struct Choices {
 
 impl ConfigFile {
     pub fn in_folder(folder: &std::path::Path) -> Self {
-        Self(folder.join(FILE))
+        Self(folder.join(FILE), Arc::default())
     }
 
     pub fn read(&self) -> Result<Choices, String> {
@@ -58,6 +63,7 @@ impl ConfigFile {
     }
 
     pub fn change(&self, change: &ConfigChange) -> Result<(), String> {
+        let _one_change_at_a_time = self.1.lock().unwrap_or_else(PoisonError::into_inner);
         let cannot = |problem: String| format!("cannot change {}: {problem}", self.0.display());
         let text = match fs::read_to_string(&self.0) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => String::new(),

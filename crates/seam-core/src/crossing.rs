@@ -34,6 +34,8 @@ pub enum CrossingError {
     TooLong,
     #[error("a hotkey needs at least one of ctrl, alt and win, or a function key")]
     TooPlain,
+    #[error("a key that is needed for typing cannot keep the mouse where it is")]
+    LockTooPlain,
     #[error("there are already {MOST_HOTKEYS} hotkeys")]
     TooMany,
 }
@@ -56,6 +58,14 @@ impl CrossingSettings {
             return Err(CrossingError::TooLong);
         }
         self.delay_milliseconds = milliseconds;
+        Ok(())
+    }
+
+    pub fn set_lock_key(&mut self, keys: Option<KeyCombination>) -> Result<(), CrossingError> {
+        if !keys.as_ref().is_none_or(is_fine_as_a_lock) {
+            return Err(CrossingError::LockTooPlain);
+        }
+        self.lock_key = keys;
         Ok(())
     }
 
@@ -86,7 +96,13 @@ impl CrossingSettings {
         self.delay_milliseconds <= LONGEST_DELAY
             && self.hotkeys.len() <= MOST_HOTKEYS
             && are_hotkeys_fine
+            && self.lock_key.as_ref().is_none_or(is_fine_as_a_lock)
     }
+}
+
+fn is_fine_as_a_lock(keys: &KeyCombination) -> bool {
+    let is_hardly_used = matches!(keys.key, Key::ScrollLock | Key::Pause | Key::Insert);
+    is_hardly_used || is_hard_to_press_by_accident(keys)
 }
 
 fn is_hard_to_press_by_accident(keys: &KeyCombination) -> bool {
@@ -142,5 +158,12 @@ mod tests {
             assert_eq!(refused, Err(CrossingError::TooPlain), "{plain}");
         }
         assert_eq!(settings.wait(2_001), Err(CrossingError::TooLong));
+
+        let locks = settings.set_lock_key(Some(keys("e")));
+        assert_eq!(locks, Err(CrossingError::LockTooPlain));
+        settings.lock_key = Some(keys("e"));
+        assert!(!settings.is_sound());
+        settings.set_lock_key(Some(keys("ctrl+pause"))).unwrap();
+        assert!(settings.is_sound());
     }
 }

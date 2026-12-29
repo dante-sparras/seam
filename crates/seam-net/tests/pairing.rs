@@ -94,7 +94,7 @@ impl ThisComputer for Pretend {
 
     fn show_name(&self) {}
 
-    fn stop_agents(&self) {}
+    fn stop_agents(&self, _: &seam_core::ComputerName) {}
 
     fn share_clipboard(&self, _: ComputerId, _: seam_net::ClipboardRequest) -> Answering {
         Box::pin(std::future::ready(Err(Obstacle::NoAnswer)))

@@ -33,7 +33,7 @@ impl std::fmt::Debug for Contents {
 pub trait Clipboard: Send + Sync + 'static {
     fn sequence(&self) -> u32;
     fn read(&self) -> io::Result<Contents>;
-    fn write(&self, contents: &Contents) -> io::Result<u32>;
+    fn write(&self, contents: &Contents, unless_changed_since: u32) -> io::Result<Option<u32>>;
 }
 
 pub struct WindowsClipboard;
@@ -47,7 +47,7 @@ impl Clipboard for WindowsClipboard {
         win32::read()
     }
 
-    fn write(&self, contents: &Contents) -> io::Result<u32> {
-        win32::write(contents)
+    fn write(&self, contents: &Contents, unless_changed_since: u32) -> io::Result<Option<u32>> {
+        win32::write(contents, unless_changed_since)
     }
 }

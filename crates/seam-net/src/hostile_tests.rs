@@ -66,7 +66,7 @@ impl ThisComputer for Slow {
 
     fn show_name(&self) {}
 
-    fn stop_agents(&self) {}
+    fn stop_agents(&self, _: &seam_core::ComputerName) {}
 
     fn share_clipboard(&self, _: ComputerId, _: crate::ClipboardRequest) -> Answering {
         Box::pin(std::future::ready(Err(Obstacle::NoAnswer)))
