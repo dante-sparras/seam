@@ -129,6 +129,31 @@ namespace Seam
             return CenterOf(FindWindowW("SeamSign", text));
         }
 
+        [StructLayout(LayoutKind.Sequential)]
+        struct TrayIcon { public int Size; public IntPtr Window; public uint Id; public Guid Item; }
+        [DllImport("shell32")] static extern int Shell_NotifyIconGetRect(ref TrayIcon icon, out Edges edges);
+        [DllImport("user32")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr first, IntPtr second);
+
+        public static bool HasTrayIcon(string name)
+        {
+            var icon = new TrayIcon { Size = Marshal.SizeOf(typeof(TrayIcon)), Window = FindWindowW("SeamTray", name), Id = 1 };
+            Edges edges;
+            return icon.Window != IntPtr.Zero && Shell_NotifyIconGetRect(ref icon, out edges) == 0;
+        }
+
+        public static void OpenTrayMenu(string name)
+        {
+            const uint IconUsed = 0x8002;
+            const int ContextMenu = 0x7B;
+            PostMessageW(FindWindowW("SeamTray", name), IconUsed, (IntPtr)((300 << 16) | 300), (IntPtr)ContextMenu);
+        }
+
+        public static void AskToClose(string name)
+        {
+            const uint Close = 0x10;
+            PostMessageW(FindWindowW("SeamTray", name), Close, IntPtr.Zero, IntPtr.Zero);
+        }
+
         public static int HeightOfSign(string text)
         {
             Edges edges;

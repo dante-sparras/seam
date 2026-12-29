@@ -1,6 +1,7 @@
 mod app;
 mod computers;
 mod control;
+mod detached;
 mod elevation;
 mod log;
 mod mcp;
@@ -10,6 +11,7 @@ mod permissions;
 mod pictures;
 mod real;
 mod screenshot;
+mod start;
 mod status;
 mod unpair;
 
@@ -44,6 +46,12 @@ enum Command {
         #[arg(long, help = "Print JSON")]
         json: bool,
     },
+    #[command(
+        about = "Start Seam on this computer",
+        long_about = "Start Seam on this computer, if it is not running yet. It goes on running when \
+                      this terminal closes."
+    )]
+    Start(start::Options),
     #[command(about = "List the paired computers")]
     Computers {
         #[arg(long, help = "Print JSON")]
@@ -131,6 +139,7 @@ async fn main() -> anyhow::Result<ExitCode> {
     let Arguments { instance, command } = Arguments::parse();
     match command {
         Command::Status { json } => status::show(&instance, json).await?,
+        Command::Start(options) => start::start(&instance, &options).await?,
         Command::Computers { json } => computers::show(&instance, json).await?,
         Command::Allow(subject) => {
             permissions::change(&instance, Change::Allow, &subject).await?;

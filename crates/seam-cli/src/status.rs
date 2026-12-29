@@ -77,6 +77,11 @@ fn print_this_computer(this_computer: &ThisComputer) {
     if let Some(problem) = &this_computer.stop_hotkey_problem {
         println!("Hotkey:  {problem}");
     }
+    if this_computer.starts_at_sign_in {
+        println!("Start:   at sign-in");
+    } else {
+        println!("Start:   by hand, with: seam start");
+    }
     if let Some(problem) = &this_computer.config_problem {
         println!("Config:  {problem}");
     }

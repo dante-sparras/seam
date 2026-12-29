@@ -1056,11 +1056,14 @@ dependencies = [
  "seam-net",
  "seam-screen",
  "seam-sign",
+ "seam-tray",
  "serde",
  "serde_json",
  "tempfile",
  "tokio",
  "toml",
+ "windows",
+ "windows-registry",
 ]
 
 [[package]]
@@ -1176,6 +1179,13 @@ version = "0.1.0"
 dependencies = [
  "seam-core",
  "seam-input",
+ "windows",
+]
+
+[[package]]
+name = "seam-tray"
+version = "0.1.0"
+dependencies = [
  "windows",
 ]
 

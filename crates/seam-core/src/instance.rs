@@ -3,6 +3,7 @@ use std::{fmt, str::FromStr};
 use thiserror::Error;
 
 const LONGEST_NAME: usize = 32;
+pub const USUAL_INSTANCE: &str = "default";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Instance(String);
@@ -10,6 +11,12 @@ pub struct Instance(String);
 #[derive(Debug, Error, PartialEq, Eq)]
 #[error("an instance name is 1 to {LONGEST_NAME} lowercase letters, digits or hyphens")]
 pub struct InvalidInstance;
+
+impl Instance {
+    pub fn is_default(&self) -> bool {
+        self.0 == USUAL_INSTANCE
+    }
+}
 
 impl FromStr for Instance {
     type Err = InvalidInstance;
