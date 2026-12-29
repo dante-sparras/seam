@@ -44,14 +44,19 @@ try {
     $failed = (& $seam start --instance $laptop -- --listen "127.0.0.1:$desktopPort" 2>&1) -join ' '
     Assert-Equal 1 $LASTEXITCODE 'exit code when the port is taken'
     Assert-Equal $true ($failed -match "Seam did not start: .*127\.0\.0\.1:$desktopPort") "reason being given: $failed"
+    Assert-Equal $true ((& $seam status --instance $laptop)[0] -match "not running. The last start failed: .*127\.0\.0\.1:$desktopPort") 'reason in the status'
+    $failed = (& $seam start --instance $laptop -- --bogus 2>&1) -join ' '
+    Assert-Equal $true ($failed -match "Seam did not start: .*'--bogus'") "wrong option being named: $failed"
 
     Assert-Equal 'by hand, with: seam start' (Get-Line 'Start') 'how a copy starts'
     Assert-Equal $null (Get-AtSignIn) 'copy registered to start at sign-in by itself'
     Set-Content -LiteralPath $config -Value "[app]`nstart_at_sign_in = true"
-    Wait-Until 'copy registered after the person chose it' { (Get-AtSignIn) -eq "`"$app`" --instance $desktop" } -Seconds 5
+    Wait-Until 'copy registered after the person chose it' { (Get-AtSignIn) -eq "`"$app`" --at-sign-in --instance $desktop `"--name`" `"$desktop`" `"--listen`" `"127.0.0.1:$desktopPort`" `"--tray-icon`"" } -Seconds 5
     Assert-Equal 'at sign-in' (Get-Line 'Start') 'how the copy starts now'
     Set-Content -LiteralPath $config -Value "[app]`nstart_at_sign_in = false"
     Wait-Until 'copy not registered any more' { $null -eq (Get-AtSignIn) } -Seconds 5
+    $unwanted = Start-Program $app @('--at-sign-in', '--instance', $laptop, '--listen', '127.0.0.1:0')
+    Assert-Equal $true $unwanted.WaitForExit(5000) 'copy ending when Windows starts it although the person turned that off'
 
     Wait-Until 'icon in the tray' { [Seam.Display]::HasTrayIcon($name) }
     & $seam start --instance $laptop -- --name $laptop --listen 127.0.0.1:0
@@ -62,7 +67,8 @@ try {
         $up, $enter = 0x26, 0x0D
         foreach ($expected in 'stopped*', 'may work*') {
             [Seam.Display]::OpenTrayMenu($name)
-            Start-Sleep -Milliseconds 700
+            Wait-Until 'menu of the tray icon open' { [Seam.Display]::HasOpenMenu() } -Seconds 3
+            Start-Sleep -Milliseconds 300
             foreach ($key in $up, $up, $enter) {
                 [Seam.Display]::PressTogether($key)
                 Start-Sleep -Milliseconds 100
@@ -72,6 +78,10 @@ try {
     }
     else { Write-Output 'skip  the menu of the tray icon, because only CI may press keys' }
 
+    if ($env:CI) {
+        [Seam.Display]::OpenTrayMenu($name)
+        Wait-Until 'menu open before the end' { [Seam.Display]::HasOpenMenu() } -Seconds 3
+    }
     [Seam.Display]::AskToClose($name)
     Wait-Until 'app ended when asked to' { (Get-App $desktop).state -eq 'not_running' } -Seconds 5
     Assert-Equal $false ([Seam.Display]::HasTrayIcon($name)) 'icon after the app ended'

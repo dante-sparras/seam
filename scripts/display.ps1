@@ -132,7 +132,7 @@ namespace Seam
         [StructLayout(LayoutKind.Sequential)]
         struct TrayIcon { public int Size; public IntPtr Window; public uint Id; public Guid Item; }
         [DllImport("shell32")] static extern int Shell_NotifyIconGetRect(ref TrayIcon icon, out Edges edges);
-        [DllImport("user32")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr first, IntPtr second);
+        [DllImport("user32")] static extern bool SendNotifyMessageW(IntPtr window, uint message, IntPtr first, IntPtr second);
 
         public static bool HasTrayIcon(string name)
         {
@@ -145,13 +145,18 @@ namespace Seam
         {
             const uint IconUsed = 0x8002;
             const int ContextMenu = 0x7B;
-            PostMessageW(FindWindowW("SeamTray", name), IconUsed, (IntPtr)((300 << 16) | 300), (IntPtr)ContextMenu);
+            SendNotifyMessageW(FindWindowW("SeamTray", name), IconUsed, (IntPtr)((300 << 16) | 300), (IntPtr)ContextMenu);
+        }
+
+        public static bool HasOpenMenu()
+        {
+            return IsWindowVisible(FindWindowW("#32768", null));
         }
 
         public static void AskToClose(string name)
         {
             const uint Close = 0x10;
-            PostMessageW(FindWindowW("SeamTray", name), Close, IntPtr.Zero, IntPtr.Zero);
+            SendNotifyMessageW(FindWindowW("SeamTray", name), Close, IntPtr.Zero, IntPtr.Zero);
         }
 
         public static int HeightOfSign(string text)

@@ -6,15 +6,15 @@ use windows::{
     Win32::{
         Foundation::{CloseHandle, HANDLE},
         System::Threading::{
-            CREATE_BREAKAWAY_FROM_JOB, CreateProcessW, DETACHED_PROCESS,
-            DeleteProcThreadAttributeList, EXTENDED_STARTUPINFO_PRESENT,
-            InitializeProcThreadAttributeList, LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess,
-            PROC_THREAD_ATTRIBUTE_PARENT_PROCESS, PROCESS_CREATE_PROCESS, PROCESS_CREATION_FLAGS,
-            PROCESS_INFORMATION, STARTUPINFOEXW, STARTUPINFOW, UpdateProcThreadAttribute,
+            CreateProcessW, DETACHED_PROCESS, DeleteProcThreadAttributeList,
+            EXTENDED_STARTUPINFO_PRESENT, InitializeProcThreadAttributeList,
+            LPPROC_THREAD_ATTRIBUTE_LIST, OpenProcess, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS,
+            PROCESS_CREATE_PROCESS, PROCESS_INFORMATION, STARTUPINFOEXW, STARTUPINFOW,
+            UpdateProcThreadAttribute,
         },
         UI::WindowsAndMessaging::{GetShellWindow, GetWindowThreadProcessId},
     },
-    core::{Error, HSTRING, PWSTR, Result},
+    core::{HSTRING, PWSTR, Result},
 };
 
 struct Handle(HANDLE);
@@ -25,11 +25,10 @@ impl Drop for Handle {
     }
 }
 
-pub fn start(program: &Path, arguments: &[String]) -> Result<()> {
-    let line = command_line(program, arguments);
-    start_as_the_desktop_would(program, &line)
-        .or_else(|_| start_with(program, &line, CREATE_BREAKAWAY_FROM_JOB, None))
-        .or_else(|_| start_with(program, &line, PROCESS_CREATION_FLAGS(0), None))
+pub fn desktop_process() -> Option<u32> {
+    let mut process = 0;
+    let thread = unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut process)) };
+    (thread != 0).then_some(process)
 }
 
 fn command_line(program: &Path, arguments: &[String]) -> String {
@@ -37,8 +36,9 @@ fn command_line(program: &Path, arguments: &[String]) -> String {
     format!("\"{}\"{}", program.display(), quoted.collect::<String>())
 }
 
-fn start_as_the_desktop_would(program: &Path, line: &str) -> Result<()> {
-    let desktop = desktop()?;
+pub fn start_as_child_of(parent: u32, program: &Path, arguments: &[String]) -> Result<()> {
+    let line = command_line(program, arguments);
+    let parent = Handle(unsafe { OpenProcess(PROCESS_CREATE_PROCESS, false, parent) }?);
     let mut size = 0;
     let _ = unsafe { InitializeProcThreadAttributeList(None, 1, None, &mut size) };
     let mut room = vec![0_usize; size.div_ceil(size_of::<usize>())];
@@ -49,43 +49,24 @@ fn start_as_the_desktop_would(program: &Path, line: &str) -> Result<()> {
             list,
             0,
             PROC_THREAD_ATTRIBUTE_PARENT_PROCESS as usize,
-            Some((&raw const desktop.0).cast()),
+            Some((&raw const parent.0).cast()),
             size_of::<HANDLE>(),
             None,
             None,
         )
-        .and_then(|()| start_with(program, line, EXTENDED_STARTUPINFO_PRESENT, Some(list)));
+        .and_then(|()| start_with(program, &line, list));
         DeleteProcThreadAttributeList(list);
         started
     }
 }
 
-fn desktop() -> Result<Handle> {
-    let mut process = 0;
-    let thread = unsafe { GetWindowThreadProcessId(GetShellWindow(), Some(&mut process)) };
-    if thread == 0 {
-        return Err(Error::from_thread());
-    }
-    unsafe { OpenProcess(PROCESS_CREATE_PROCESS, false, process) }.map(Handle)
-}
-
-fn start_with(
-    program: &Path,
-    line: &str,
-    flags: PROCESS_CREATION_FLAGS,
-    list: Option<LPPROC_THREAD_ATTRIBUTE_LIST>,
-) -> Result<()> {
-    let has_list = list.is_some();
+fn start_with(program: &Path, line: &str, list: LPPROC_THREAD_ATTRIBUTE_LIST) -> Result<()> {
     let startup = STARTUPINFOEXW {
         StartupInfo: STARTUPINFOW {
-            cb: if has_list {
-                size_of::<STARTUPINFOEXW>() as u32
-            } else {
-                size_of::<STARTUPINFOW>() as u32
-            },
+            cb: size_of::<STARTUPINFOEXW>() as u32,
             ..Default::default()
         },
-        lpAttributeList: list.unwrap_or_default(),
+        lpAttributeList: list,
     };
     let mut line: Vec<u16> = line.encode_utf16().chain([0]).collect();
     let folder = HSTRING::from(program.parent().unwrap_or(program));
@@ -97,7 +78,7 @@ fn start_with(
             None,
             None,
             false,
-            flags | DETACHED_PROCESS,
+            EXTENDED_STARTUPINFO_PRESENT | DETACHED_PROCESS,
             None,
             &folder,
             &startup.StartupInfo,

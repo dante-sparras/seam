@@ -1,6 +1,6 @@
 use std::fmt;
 
-use seam_core::Instance;
+use seam_core::{Instance, data_folder, recorded_failure};
 use seam_ipc::{
     Answer, AppReply, AppRequest, AskError, Endpoint, ServiceReply, ServiceRequest, Status,
     ThisComputer, ask, current_account,
@@ -24,7 +24,10 @@ enum Condition {
         pid: u32,
         as_system: bool,
     },
-    NotRunning,
+    NotRunning {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        last_failure: Option<String>,
+    },
     Unknown {
         problem: String,
     },
@@ -42,10 +45,13 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
         Ok(AppReply::ThisComputer(this_computer)) => Some(this_computer),
         _ => None,
     };
-    let app = condition(app, |reply| match reply {
+    let mut app = condition(app, |reply| match reply {
         AppReply::Status(status) => Some(status),
         _ => None,
     });
+    if let Condition::NotRunning { last_failure } = &mut app {
+        *last_failure = recorded_failure(&data_folder(instance)?);
+    }
     let service = condition(service, |ServiceReply::Status(status)| Some(status));
     let report = Report {
         instance: instance.to_string(),
@@ -101,7 +107,7 @@ fn condition<R>(
             },
             None => unknown("it answered another question".to_owned()),
         },
-        Err(AskError::NotRunning) => Condition::NotRunning,
+        Err(AskError::NotRunning) => Condition::NotRunning { last_failure: None },
         Err(error) => unknown(error.to_string()),
     }
 }
@@ -117,7 +123,10 @@ impl fmt::Display for Condition {
                 let account = if *as_system { "SYSTEM" } else { "you" };
                 write!(f, "running, version {version}, process {pid}, as {account}")
             }
-            Self::NotRunning => f.write_str("not running"),
+            Self::NotRunning { last_failure: None } => f.write_str("not running"),
+            Self::NotRunning {
+                last_failure: Some(reason),
+            } => write!(f, "not running. The last start failed: {reason}"),
             Self::Unknown { problem } => write!(f, "unknown: {problem}"),
         }
     }

@@ -3,6 +3,8 @@
 mod drawing;
 
 use std::{
+    cell::RefCell,
+    collections::VecDeque,
     io,
     sync::{Mutex, PoisonError, mpsc},
     thread::{self, JoinHandle},
@@ -25,11 +27,12 @@ use windows::{
             },
             WindowsAndMessaging::{
                 AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
-                DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, GetMessageW, HICON,
-                ICONINFO, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW, RegisterClassW,
-                RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, TPM_NONOTIFY,
-                TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_APP, WM_CLOSE, WM_CONTEXTMENU,
-                WM_DISPLAYCHANGE, WM_NULL, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
+                DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, EndMenu, GetMessageW,
+                HICON, ICONINFO, KillTimer, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
+                RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, SetTimer,
+                TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_APP, WM_CLOSE,
+                WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_NULL, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW,
+                WS_POPUP,
             },
         },
     },
@@ -38,8 +41,9 @@ use windows::{
 
 const ORDERS_ARRIVED: u32 = WM_APP + 1;
 const ICON_USED: u32 = WM_APP + 2;
-const TASKBAR_CHANGED: u32 = WM_APP + 3;
-const ASKED_TO_CLOSE: u32 = WM_APP + 4;
+const TRY_AGAIN: usize = 1;
+const PAUSE_BEFORE_TRYING_AGAIN: u32 = 3_000;
+const CHOSEN_BY_KEYBOARD: u32 = NIN_SELECT | 1;
 const ICON: u32 = 1;
 const STOP_OR_LET_BACK: usize = 1;
 const QUIT: usize = 2;
@@ -50,6 +54,16 @@ pub enum Choice {
     StopAgents,
     LetAgentsBack,
     Quit,
+}
+
+enum Event {
+    IconUsed(POINT),
+    TaskbarChanged,
+    AskedToClose,
+}
+
+thread_local! {
+    static EVENTS: RefCell<VecDeque<Event>> = const { RefCell::new(VecDeque::new()) };
 }
 
 enum Order {
@@ -159,13 +173,34 @@ unsafe extern "system" fn respond(
     first: WPARAM,
     second: LPARAM,
 ) -> LRESULT {
-    match message {
-        WM_CLOSE => post(window, ASKED_TO_CLOSE),
-        WM_DISPLAYCHANGE => post(window, TASKBAR_CHANGED),
-        _ if message == taskbar_created() => post(window, TASKBAR_CHANGED),
-        _ => return unsafe { DefWindowProcW(window, message, first, second) },
+    let an_open_menu_is_out_of_date = [ORDERS_ARRIVED, WM_CLOSE].contains(&message);
+    if an_open_menu_is_out_of_date {
+        let _ = unsafe { EndMenu() };
     }
+    let event = match message {
+        ICON_USED => match place_of_use(first, second) {
+            Some(place) => Event::IconUsed(place),
+            None => return LRESULT(0),
+        },
+        WM_CLOSE => Event::AskedToClose,
+        WM_DISPLAYCHANGE | WM_TIMER => Event::TaskbarChanged,
+        _ if message == taskbar_created() => Event::TaskbarChanged,
+        _ => return unsafe { DefWindowProcW(window, message, first, second) },
+    };
+    EVENTS.with_borrow_mut(|events| events.push_back(event));
+    post(window, WM_NULL);
     LRESULT(0)
+}
+
+fn place_of_use(first: WPARAM, second: LPARAM) -> Option<POINT> {
+    let how = second.0 as u32 & 0xFFFF;
+    let word = |shift: u32| i32::from((first.0 >> shift) as u16 as i16);
+    [WM_CONTEXTMENU, NIN_SELECT, CHOSEN_BY_KEYBOARD]
+        .contains(&how)
+        .then(|| POINT {
+            x: word(0),
+            y: word(16),
+        })
 }
 
 fn taskbar_created() -> u32 {
@@ -177,15 +212,17 @@ impl Icon {
         self.show();
         let mut message = MSG::default();
         while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 != -1 {
-            match message.message {
-                ICON_USED => {
-                    if let Some(choice) = self.ask_after(message) {
-                        on_choice(choice);
+            unsafe { DispatchMessageW(&message) };
+            while let Some(event) = EVENTS.with_borrow_mut(VecDeque::pop_front) {
+                match event {
+                    Event::IconUsed(place) => {
+                        if let Ok(Some(choice)) = self.ask(place) {
+                            on_choice(choice);
+                        }
                     }
+                    Event::TaskbarChanged => self.show(),
+                    Event::AskedToClose => on_choice(Choice::Quit),
                 }
-                TASKBAR_CHANGED => self.show(),
-                ASKED_TO_CLOSE => on_choice(Choice::Quit),
-                _ => {}
             }
             for order in orders.try_iter() {
                 match order {
@@ -196,22 +233,7 @@ impl Icon {
                     Order::Remove => return self.remove(),
                 }
             }
-            unsafe { DispatchMessageW(&message) };
         }
-    }
-
-    fn ask_after(&self, message: MSG) -> Option<Choice> {
-        let event = message.lParam.0 as u32 & 0xFFFF;
-        if ![WM_CONTEXTMENU, NIN_SELECT].contains(&event) {
-            return None;
-        }
-        let word = |shift: u32| i32::from((message.wParam.0 >> shift) as u16 as i16);
-        self.ask(POINT {
-            x: word(0),
-            y: word(16),
-        })
-        .ok()
-        .flatten()
     }
 
     fn ask(&self, at: POINT) -> windows::core::Result<Option<Choice>> {
@@ -269,10 +291,18 @@ impl Icon {
             *place = unit;
         }
         unsafe {
+            let _ = KillTimer(Some(self.window), TRY_AGAIN);
             let is_there = Shell_NotifyIconW(NIM_MODIFY, &icon).as_bool();
             if !is_there && Shell_NotifyIconW(NIM_ADD, &icon).as_bool() {
                 icon.Anonymous.uVersion = NOTIFYICON_VERSION_4;
                 let _ = Shell_NotifyIconW(NIM_SETVERSION, &icon);
+            } else if !is_there {
+                SetTimer(
+                    Some(self.window),
+                    TRY_AGAIN,
+                    PAUSE_BEFORE_TRYING_AGAIN,
+                    None,
+                );
             }
             let _ = DestroyIcon(picture);
         }

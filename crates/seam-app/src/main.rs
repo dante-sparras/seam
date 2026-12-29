@@ -63,23 +63,45 @@ struct Arguments {
         help = "Show an icon in the tray also when this is not the default instance"
     )]
     tray_icon: bool,
+    #[arg(long, hide = true, help = "Windows started this at sign-in")]
+    at_sign_in: bool,
+}
+
+fn meant_instance() -> Instance {
+    let given = std::env::args().skip_while(|option| option != "--instance");
+    let named = given.skip(1).find_map(|name| name.parse().ok());
+    let named = named.or_else(|| std::env::var("SEAM_INSTANCE").ok()?.parse().ok());
+    named.unwrap_or_default()
 }
 
 #[tokio::main(flavor = "current_thread")]
 async fn main() -> ExitCode {
     console::use_the_terminal_that_started_this();
-    let arguments = Arguments::parse();
-    let folder = data_folder(&arguments.instance);
+    let arguments = match Arguments::try_parse() {
+        Ok(arguments) => arguments,
+        Err(answer) => {
+            let _ = answer.print();
+            if answer.use_stderr() {
+                record(&meant_instance(), &answer.to_string());
+            }
+            return ExitCode::from(u8::try_from(answer.exit_code()).unwrap_or(1));
+        }
+    };
+    let instance = arguments.instance.clone();
     match run(arguments).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             let reason = format!("{error:#}");
-            if let Ok(folder) = folder {
-                record_failure(&folder, &reason);
-            }
+            record(&instance, &reason);
             eprintln!("Error: {reason}");
             ExitCode::FAILURE
         }
+    }
+}
+
+fn record(instance: &Instance, reason: &str) {
+    if let Ok(folder) = data_folder(instance) {
+        record_failure(&folder, reason);
     }
 }
 
@@ -89,15 +111,22 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
         name,
         listen,
         tray_icon,
+        at_sign_in,
     } = arguments;
+    let folder = data_folder(&instance)?;
+    let config = ConfigFile::in_folder(&folder);
+    let sign_in = Arc::new(SignIn::of(&instance)?);
+    if at_sign_in
+        && let Ok(choices) = config.read()
+        && !sign_in.is_wanted(choices.start_at_sign_in)
+    {
+        return Ok(sign_in.follow(choices.start_at_sign_in)?);
+    }
     let endpoint = Endpoint::app(&instance, &current_account()?);
     let listener =
         Listener::bind(&endpoint).with_context(|| format!("cannot start instance {instance}"))?;
     let person = PersonWatch::start()?;
-    let folder = data_folder(&instance)?;
-    let config = ConfigFile::in_folder(&folder);
     let oversight = Oversight::start(&folder)?;
-    let sign_in = Arc::new(SignIn::of(&instance)?);
     tokio::spawn(follow_config(
         config.clone(),
         Arc::clone(&oversight),
@@ -139,6 +168,7 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
         () = quit.notified() => {
             drop(tray);
             network.stop().await;
+            let _ = forget_failure(&folder);
             std::process::exit(0);
         }
     }

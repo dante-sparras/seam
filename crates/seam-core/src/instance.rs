@@ -12,6 +12,12 @@ pub struct Instance(String);
 #[error("an instance name is 1 to {LONGEST_NAME} lowercase letters, digits or hyphens")]
 pub struct InvalidInstance;
 
+impl Default for Instance {
+    fn default() -> Self {
+        Self(USUAL_INSTANCE.to_owned())
+    }
+}
+
 impl Instance {
     pub fn is_default(&self) -> bool {
         self.0 == USUAL_INSTANCE
