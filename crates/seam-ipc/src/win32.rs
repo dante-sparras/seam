@@ -1,6 +1,8 @@
 #![allow(unsafe_code)]
 
-use std::{ffi::c_void, fmt, io, os::windows::io::AsRawHandle, os::windows::io::RawHandle};
+use std::{
+    ffi::c_void, fmt, io, os::windows::io::AsRawHandle, os::windows::io::RawHandle, str::FromStr,
+};
 
 use tokio::net::windows::named_pipe::{NamedPipeServer, ServerOptions};
 use windows::{
@@ -35,6 +37,20 @@ impl Account {
 
     pub fn is_system(&self) -> bool {
         *self == Self::system()
+    }
+}
+
+impl FromStr for Account {
+    type Err = io::Error;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let is_plain = |unit: char| unit.is_ascii_digit() || unit == '-';
+        match text.strip_prefix("S-1-") {
+            Some(rest) if !rest.is_empty() && rest.chars().all(is_plain) => {
+                Ok(Self(text.to_owned()))
+            }
+            _ => Err(io::ErrorKind::InvalidInput.into()),
+        }
     }
 }
 
@@ -74,13 +90,18 @@ fn account_of(process: HANDLE) -> io::Result<Account> {
     let mut handle = HANDLE::default();
     unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut handle) }?;
     let token = OwnedHandle(handle);
+    account_of_token(token.0.0)
+}
+
+pub fn account_of_token(token: RawHandle) -> io::Result<Account> {
+    let token = HANDLE(token);
 
     let mut size = 0;
-    let _ = unsafe { GetTokenInformation(token.0, TokenUser, None, 0, &mut size) };
+    let _ = unsafe { GetTokenInformation(token, TokenUser, None, 0, &mut size) };
     let mut buffer = vec![0u64; (size as usize).div_ceil(size_of::<u64>())];
     unsafe {
         GetTokenInformation(
-            token.0,
+            token,
             TokenUser,
             Some(buffer.as_mut_ptr().cast()),
             size,
@@ -134,10 +155,28 @@ pub(crate) fn create_pipe(
     owner: &Account,
     options: &ServerOptions,
 ) -> io::Result<NamedPipeServer> {
+    create_pipe_with(path, &rules_for(owner), options)
+}
+
+pub(crate) fn create_pipe_for(
+    path: &str,
+    person: &Account,
+    options: &ServerOptions,
+) -> io::Result<NamedPipeServer> {
+    let talk = TALK_WITHOUT_ADDING_LISTENERS;
+    let rules = format!("O:SYG:SYD:P(A;;GA;;;SY)(A;;{talk:#x};;;{person})");
+    create_pipe_with(path, &rules, options)
+}
+
+fn create_pipe_with(
+    path: &str,
+    rules: &str,
+    options: &ServerOptions,
+) -> io::Result<NamedPipeServer> {
     let mut descriptor = PSECURITY_DESCRIPTOR::default();
     unsafe {
         ConvertStringSecurityDescriptorToSecurityDescriptorW(
-            &HSTRING::from(rules_for(owner)),
+            &HSTRING::from(rules),
             SDDL_REVISION_1,
             &mut descriptor,
             None,

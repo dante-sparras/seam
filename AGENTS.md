@@ -16,6 +16,7 @@ crates/
 ├── seam-core/      # what the others share: computers, instances, permissions
 ├── seam-ipc/       # how the programs on one computer talk: names, messages, named pipes
 ├── seam-net/       # how computers talk: identity, pairing, discovery, encrypted links
+├── seam-keys/     # who a computer is: its key, and messages sealed with it
 ├── seam-screen/    # monitors and pictures of them
 ├── seam-control/   # background control through cua-driver
 ├── seam-sign/      # the sign on the screen and the stop hotkey
@@ -35,7 +36,7 @@ crates/
 - Real input goes through `RealInput::perform`, which waits for the person and stops for them. Send each click or key combination as one unit, so that nothing can stay held down.
 - Input that Seam itself sends for an agent carries `MARK_OF_AN_AGENT` from `crates/seam-input`, and work that cua-driver does runs inside `PersonWatch::an_agent_acts`. Without these, the agent would look like the person.
 - Input that crossed from the main computer carries `MARK_OF_THE_SHARED_POINTER` from `crates/seam-share`. It counts as the person, and is never captured again.
-- When the shared pointer crosses is decided in `main_side.rs` and `other_side.rs`, without Windows, and tested there. The hooks in `capture.rs` hold up all input of the computer, so do nothing slow in them.
+- When the shared pointer crosses is decided in `main_side.rs` and `other_side.rs`, without Windows, and tested there. The hooks in `capture.rs` hold up all input of the computer, so do nothing slow in them. `reach.rs` runs in the app, or as SYSTEM in the helper that the service lends ([0011](wiki/adr/0011-the-service-lends-hands-that-obey-only-the-main-computer.md)), so it trusts nothing the app tells it about who sent something.
 - Unsafe code is denied by default. Keep it in small modules that wrap Win32, such as `crates/seam-ipc/src/win32.rs`.
 - `seam allow` and `seam deny` need the installed service, and open an approval prompt on the person's screen. Run them only when the person asked for the change. The same goes for `seam unpair`, which opens that prompt when the computer had permissions.
 

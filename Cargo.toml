@@ -14,11 +14,14 @@ seam-control = { path = "crates/seam-control" }
 seam-core = { path = "crates/seam-core" }
 seam-input = { path = "crates/seam-input" }
 seam-ipc = { path = "crates/seam-ipc" }
+seam-keys = { path = "crates/seam-keys" }
 seam-net = { path = "crates/seam-net" }
 seam-share = { path = "crates/seam-share" }
 seam-sign = { path = "crates/seam-sign" }
 seam-tray = { path = "crates/seam-tray" }
 seam-screen = { path = "crates/seam-screen" }
+aws-lc-rs = { version = "1.20.0", default-features = false, features = ["aws-lc-sys", "alloc"] }
+rustls = { version = "0.23.49", default-features = false, features = ["aws_lc_rs", "prefer-post-quantum", "std"] }
 anyhow = "1.0.105"
 clap = { version = "4.6.10", features = ["derive", "env"] }
 jiff = { version = "1.1.1", features = ["serde"] }

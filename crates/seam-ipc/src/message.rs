@@ -121,6 +121,7 @@ pub enum AppReply {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Sharing {
     pub is_on: bool,
+    pub reaches_administrator_programs: bool,
     pub main: Option<ComputerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
@@ -155,12 +156,14 @@ pub enum LayoutChange {
 #[serde(rename_all = "snake_case")]
 pub enum ServiceRequest {
     Status,
+    LendHands,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ServiceReply {
     Status(Status),
+    Hands(Result<String, String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

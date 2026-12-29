@@ -30,6 +30,15 @@ function Move-Mouse([int] $X, [int] $Y) {
     Start-Sleep -Milliseconds 60
 }
 
+function Start-AsNormalUser([string] $Copy, [int] $Port) {
+    $line = "\`"$app\`" --instance $Copy --name $Copy --listen 127.0.0.1:$Port"
+    $null = runas /trustlevel:0x20000 $line
+    Wait-Until "$Copy running as a normal user" { (& $seam status --json --instance $Copy | ConvertFrom-Json).app.state -eq 'running' }
+    $started.Add((Get-Process -Id (& $seam status --json --instance $Copy | ConvertFrom-Json).app.pid))
+}
+
+function Test-Reach([string] $Copy) { (& $seam sharing --json --instance $Copy | ConvertFrom-Json).reaches_administrator_programs }
+
 function Send-ToLaptop {
     Move-Mouse 1700 540
     Move-Mouse 1919 540
@@ -41,7 +50,7 @@ try {
     $desktopFolder = Join-Path $env:LOCALAPPDATA "Seam/$desktop"
     $null = New-Item -ItemType Directory -Path $desktopFolder
     Set-Content -LiteralPath (Join-Path $desktopFolder 'config.toml') -Value "[agents]`nstop_hotkey = `"ctrl+alt+shift+f12`""
-    $null = Start-Program $app @('--instance', $desktop, '--name', $desktop, '--listen', '127.0.0.1:0')
+    $desktopApp = Start-Program $app @('--instance', $desktop, '--name', $desktop, '--listen', '127.0.0.1:0')
     $laptopApp = Start-Laptop
     Wait-Until 'both apps running' {
         -not ($copies | Where-Object { (& $seam status --json --instance $_ | ConvertFrom-Json).app.state -ne 'running' })
@@ -65,7 +74,7 @@ try {
         $pretend.WaitForExit()
 
         $null = & $seam sharing on --instance $laptop
-        Wait-Until 'sharing on everywhere' { (& $seam sharing --instance $desktop) -eq 'Sharing the mouse and keyboard is on' } -Seconds 5
+        Wait-Until 'sharing on everywhere' { @(& $seam sharing --instance $desktop)[0] -eq 'Sharing the mouse and keyboard is on' } -Seconds 5
         Start-Sleep -Seconds 3
         Move-Mouse 1700 540
         Move-Mouse 1919 540
@@ -96,7 +105,8 @@ try {
         Move-Mouse $saveX $saveY
         [Seam.Display]::PressMouse($true)
         [Seam.Display]::PressMouse($false)
-        Wait-Until 'one click on the other side' { (Read-Report $report).clicks -eq 1 }
+        Start-Sleep -Milliseconds 400
+        Assert-Equal 1 (Read-Report $report).clicks "clicks on the other side at $saveX,$saveY with the pointer at $([Seam.Display]::PointerPlace())"
 
         [Seam.Display]::PressTogether($control, $alt, $shift, $escape)
         Wait-Until 'stop hotkey stopping agents where the pointer is' { (& $seam status --json --instance $laptop | ConvertFrom-Json).this_computer.agents_are_stopped }
@@ -124,7 +134,42 @@ try {
         Start-Sleep -Milliseconds 300
         Assert-Equal $false ([Seam.Display]::IsHeld($shift)) 'shift left down'
 
+        Stop-Process -InputObject $desktopApp
+        $desktopApp.WaitForExit()
+        Start-AsNormalUser $desktop (Get-FreePort)
+        Start-AsNormalUser $laptop $laptopPort
+        Wait-Until 'both connected as normal users' { (Get-Connections $desktop) -eq "$laptop=True" -and (Get-Connections $laptop) -eq "$desktop=True" } -Seconds 20
+        Wait-Until 'service lending its hands to the laptop' { Test-Reach $laptop } -Seconds 8
+        Assert-Equal $false (Test-Reach $desktop) 'reach without the service'
+        $helper = Get-CimInstance Win32_Process -Filter "Name = 'seam-service.exe'" | Where-Object CommandLine -Match " hands --instance $laptop "
+        Assert-Equal 'SYSTEM' (Invoke-CimMethod -InputObject $helper -MethodName GetOwner).User 'account of the helper'
+        [Seam.Display]::Focus([IntPtr] (Read-Report $report).handle)
+        Start-Sleep -Seconds 4
+        Move-Mouse 1700 540
+        Move-Mouse 1919 540
+        Assert-Equal '1919,540' ([Seam.Display]::PointerPlace()) 'pointer at the edge while an administrator program is in front, without the service'
+
+        & $service install --instance $desktop
         $null = & $seam sharing off --instance $desktop
+        Start-Sleep -Seconds 3
+        $null = & $seam sharing on --instance $desktop
+        Wait-Until 'service lending its hands to the desktop' { Test-Reach $desktop } -Seconds 8
+        Start-Sleep -Seconds 4
+        [Seam.Display]::Focus([IntPtr] (Read-Report $report).handle)
+        Send-ToLaptop
+        $before = Read-Report $report
+        Move-Mouse $noteX $noteY
+        [Seam.Display]::PressMouse($true)
+        [Seam.Display]::PressMouse($false)
+        Start-Sleep -Milliseconds 300
+        [Seam.Display]::PressTogether(0x4B)
+        Wait-Until 'text in an administrator program on the other side' { (Read-Report $report).text.Length -eq $before.text.Length + 1 }
+        Move-Mouse 300 540
+        Move-Mouse 0 540
+        Wait-Until 'shared pointer back from the administrator program' { (Get-PointerComputer $desktop) -eq $desktop } -Seconds 3
+
+        $null = & $seam sharing off --instance $desktop
+        Wait-Until 'helpers gone when sharing is off' { -not (Get-CimInstance Win32_Process -Filter "Name = 'seam-service.exe'" | Where-Object CommandLine -Match ' hands ') } -Seconds 15
         Assert-Equal 'Sharing the mouse and keyboard is off' (& $seam sharing --instance $desktop) 'sharing after turning it off'
     }
     else { Write-Output 'skip  crossing, because only CI may take over the mouse' }
@@ -133,6 +178,6 @@ finally {
     Stop-Started
     Remove-AppData $copies
     if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force }
-    if ($isAdministrator) { & $service uninstall --instance $laptop }
+    if ($isAdministrator) { foreach ($copy in $copies) { & $service uninstall --instance $copy } }
 }
 exit 0

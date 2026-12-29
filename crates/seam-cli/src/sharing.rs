@@ -38,6 +38,11 @@ pub async fn show_or_turn(instance: &Instance, wanted: &Wanted) -> anyhow::Resul
     if sharing.is_on && sharing.main.is_none() {
         println!("No main computer is chosen. To choose one, run: seam layout main <computer>");
     }
+    if sharing.is_on && !sharing.reaches_administrator_programs {
+        println!(
+            "Here it does not work in programs that run as administrator. That needs Seam's service"
+        );
+    }
     if let Some(problem) = sharing.problem {
         println!("It does not work now: {problem}");
     }

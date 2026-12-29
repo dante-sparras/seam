@@ -119,11 +119,7 @@ pub trait ThisComputer: Send + Sync + 'static {
     fn presence(&self) -> Presence;
     fn agree_with(&self, theirs: Shared) -> Shared;
     fn pointer_is_on(&self) -> Option<ComputerId>;
-    fn be_shared_by(
-        &self,
-        main: ComputerId,
-        stream: ShareStream,
-    ) -> Pin<Box<dyn Future<Output = ()> + Send>>;
+    fn be_shared_by(&self, stream: ShareStream) -> Pin<Box<dyn Future<Output = ()> + Send>>;
     fn take_screenshot(&self, agent: Agent, monitor: Option<u32>) -> Answering;
     fn look(&self, agent: Agent, look: Look) -> Answering;
     fn act(&self, agent: Agent, act: Act) -> Answering;

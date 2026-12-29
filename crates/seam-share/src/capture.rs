@@ -1,7 +1,7 @@
 #![allow(unsafe_code)]
 
 use std::{
-    cell::RefCell,
+    cell::{Cell, RefCell},
     io,
     sync::{Arc, Mutex, PoisonError, mpsc},
     thread::{self, JoinHandle},
@@ -36,16 +36,17 @@ use windows::{
 use crate::{
     main_side::{Effect, MainSide, Moved, Verdict},
     windows_input::{
-        MARK_OF_THE_SHARED_POINTER, layout_in_front, low_word, move_pointer_here, pointer,
-        press_here, toggles,
+        MARK_OF_THE_SHARED_POINTER, is_down, is_window_in_front_out_of_reach, keyboard_of,
+        layout_in_front, move_pointer_here, pointer, press_here, release_here, stay_awake, toggles,
     },
     wire::{Button, Stroke, ToOther},
 };
-use seam_screen::PhysicalPixels;
+use seam_screen::{PhysicalPixels, is_ordinary_desktop_shown};
 
 const MARK_OF_AN_AGENT: usize = 0x5EA3_A6E7;
 const ORDERS_ARRIVED: u32 = WM_APP + 1;
-const TIME_TO_RENEW: u32 = 20_000;
+const TIME_BETWEEN_LOOKS: u32 = 500;
+const LOOKS_BEFORE_RENEWING: u32 = 40;
 const BLIND: i32 = 64;
 const CONTROL_THAT_WINDOWS_ADDS_TO_ALTGR: u32 = 0x21D;
 
@@ -69,6 +70,7 @@ struct Hooked {
     away: Away,
     blind: HWND,
     keys: [u8; 256],
+    was_used: Cell<bool>,
 }
 
 thread_local! {
@@ -118,6 +120,7 @@ impl Capture {
                             away: Box::new(away),
                             blind,
                             keys: [0; 256],
+                            was_used: Cell::new(false),
                         }));
                         let _ = started.send(Ok(blind.0 as isize));
                         follow_orders(&arriving, hooks);
@@ -166,12 +169,21 @@ impl Drop for Capture {
 
 fn follow_orders(orders: &mpsc::Receiver<Order>, hooks: Hooks) {
     let mut hooks = hooks;
-    unsafe { SetTimer(None, 0, TIME_TO_RENEW, None) };
+    let mut looks = 0_u32;
+    unsafe { SetTimer(None, 0, TIME_BETWEEN_LOOKS, None) };
     let mut message = MSG::default();
     while unsafe { GetMessageW(&mut message, None, 0, 0) }.0 != -1 {
-        let windows_may_have_dropped_the_hooks = message.message == WM_TIMER;
-        if windows_may_have_dropped_the_hooks && let Ok(renewed) = Hooks::set() {
-            hooks = renewed;
+        if message.message == WM_TIMER {
+            looks += 1;
+            let windows_may_have_dropped_the_hooks = looks.is_multiple_of(LOOKS_BEFORE_RENEWING);
+            if windows_may_have_dropped_the_hooks && let Ok(renewed) = Hooks::set() {
+                hooks = renewed;
+            }
+            HOOKED.with_borrow_mut(|hooked| {
+                if let Some(hooked) = hooked {
+                    hooked.look_around();
+                }
+            });
         }
         unsafe { DispatchMessageW(&message) };
         for order in orders.try_iter() {
@@ -193,6 +205,22 @@ fn follow_orders(orders: &mpsc::Receiver<Order>, hooks: Hooks) {
 }
 
 impl Hooked {
+    fn look_around(&mut self) {
+        let is_away = self.main().is_away();
+        if !is_ordinary_desktop_shown() {
+            self.keys = [0; 256];
+            let effects = self.main().lose_the_desktop();
+            return self.perform(effects);
+        }
+        if is_away && is_window_in_front_out_of_reach() {
+            let effects = self.main().lose_the_desktop();
+            return self.perform(effects);
+        }
+        if is_away && self.was_used.replace(false) {
+            stay_awake();
+        }
+    }
+
     fn perform(&self, effects: Vec<Effect>) {
         for effect in effects {
             match effect {
@@ -203,7 +231,13 @@ impl Hooked {
                         self.cover(x, y);
                     }
                 }
-                Effect::PressHere(stroke) | Effect::ReleaseHere(stroke) => press_here(&stroke),
+                Effect::PressHere(stroke) => {
+                    let is_still_held = self.main().holds(&stroke);
+                    if is_still_held {
+                        press_here(&stroke);
+                    }
+                }
+                Effect::ReleaseHere(stroke) => release_here(&stroke),
                 Effect::HidePointer => (self.away)(true),
                 Effect::ShowPointer => {
                     (self.away)(false);
@@ -233,6 +267,7 @@ impl Hooked {
     }
 
     fn act_on(&self, act: impl FnOnce(&mut MainSide) -> (Verdict, Vec<Effect>)) -> Verdict {
+        self.was_used.set(true);
         let (verdict, effects) = act(&mut self.main());
         self.perform(effects);
         verdict
@@ -264,13 +299,21 @@ impl Hooked {
     }
 
     fn moved(&self, to: POINT) -> Verdict {
+        if self.main().has_nothing_to_do_at((to.x, to.y)) {
+            return Verdict::LetPass;
+        }
         let mut from = POINT::default();
         let _ = unsafe { GetCursorPos(&mut from) };
         let is_away = self.main().is_away();
+        if !is_away && self.main().holds_anything() {
+            self.main().forget_what_is_up(is_down);
+        }
         let moved = Moved {
             from: (from.x, from.y),
             to: (to.x, to.y),
-            is_held_by_a_program: !is_away && pointer().is_held_by_a_program,
+            is_held_by_a_program: !is_away
+                && (is_window_in_front_out_of_reach()
+                    || pointer().is_none_or(|pointer| pointer.is_held_by_a_program)),
             toggles: toggles(),
         };
         self.act_on(|main| main.moved(moved))
@@ -294,7 +337,7 @@ impl Hooked {
             scan: event.scanCode as u16,
             is_extended: event.flags.contains(LLKHF_EXTENDED),
             is_down,
-            keyboard_layout: low_word(layout),
+            keyboard_layout: keyboard_of(layout),
             text: (is_away && is_down)
                 .then(|| self.text_of(event, layout))
                 .flatten(),
@@ -340,6 +383,10 @@ impl Hooked {
                 Some(layout),
             )
         };
+        let is_dead = length < 0;
+        if is_dead {
+            return Some(String::new());
+        }
         let length = usize::try_from(length).ok().filter(|length| *length > 0)?;
         let text = String::from_utf16(&text[..length.min(8)]).ok()?;
         (!text.chars().any(char::is_control)).then_some(text)

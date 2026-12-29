@@ -22,6 +22,7 @@ use tokio::{
 };
 
 use seam_core::{Agent, ComputerId, ComputerName, Obstacle, Permission, Permissions};
+use seam_keys::Identity;
 
 use crate::{
     attempt::{Attempt, PairingError, PairingState, TIME_TO_PAIR},
@@ -31,7 +32,6 @@ use crate::{
         LONGEST_FROM_A_PAIRED_COMPUTER, fits, is_short_enough, receive, receive_payload,
         receive_up_to, send, send_payload,
     },
-    identity::Identity,
     links::{Link, Links, Run, close_as_unpaired},
     pairing::{ChannelBinding, Meeting, propose, respond},
     remote::{
@@ -231,6 +231,11 @@ impl Network {
             }
             Outcome::Obstacle(obstacle) => Err(obstacle.made_safe_to_show()),
         }
+    }
+
+    pub fn link_to(&self, computer: ComputerId) -> Option<usize> {
+        let connection = self.shared.state().links.connection_to(computer)?;
+        Some(connection.stable_id())
     }
 
     pub async fn share_with(&self, computer: ComputerId) -> Result<ShareStream, Obstacle> {
@@ -674,7 +679,7 @@ impl Shared {
             if matches!(outcome, Outcome::Reply(_)) {
                 let _ = send_half.set_priority(SHARED_POINTER_FIRST);
                 let stream = ShareStream::new(send_half, recv);
-                self.this_computer.be_shared_by(from, stream).await;
+                self.this_computer.be_shared_by(stream).await;
             }
             return Ok(());
         }

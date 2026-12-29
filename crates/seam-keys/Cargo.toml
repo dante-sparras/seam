@@ -1,0 +1,18 @@
+[package]
+name = "seam-keys"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+aws-lc-rs.workspace = true
+rustls.workspace = true
+seam-core.workspace = true
+
+[dev-dependencies]
+tempfile = "3.27.0"

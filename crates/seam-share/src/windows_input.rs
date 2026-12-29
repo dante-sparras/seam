@@ -3,7 +3,12 @@
 use std::collections::HashMap;
 
 use windows::Win32::{
-    Foundation::{POINT, RECT},
+    Foundation::{CloseHandle, HANDLE, POINT, RECT},
+    Security::TOKEN_QUERY,
+    System::{
+        Power::{ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState},
+        Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
+    },
     UI::{
         Input::KeyboardAndMouse::{
             GetAsyncKeyState, GetKeyState, GetKeyboardLayout, HKL, INPUT, INPUT_0, INPUT_KEYBOARD,
@@ -17,8 +22,9 @@ use windows::Win32::{
         },
         WindowsAndMessaging::{
             CURSORINFO, GetClipCursor, GetCursorInfo, GetCursorPos, GetForegroundWindow,
-            GetSystemMetrics, GetWindowThreadProcessId, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
-            SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SetCursorPos, XBUTTON1, XBUTTON2,
+            GetSystemMetrics, GetWindowThreadProcessId, MSG, PM_NOREMOVE, PeekMessageW,
+            SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_MOUSEPRESENT, SM_XVIRTUALSCREEN,
+            SM_YVIRTUALSCREEN, SetCursorPos, XBUTTON1, XBUTTON2,
         },
     },
 };
@@ -62,6 +68,10 @@ impl Hands {
                     }
                 }
                 Act::Key(stroke) => self.press(&stroke),
+                Act::LetGo(stroke) => {
+                    hide_the_release_of(&stroke);
+                    self.press(&stroke);
+                }
                 Act::Toggle(wanted) => switch_to(wanted),
                 Act::Tell(message) => told.push(message),
             }
@@ -82,7 +92,7 @@ impl Hands {
             return;
         }
         let here = layout_in_front();
-        let is_same_layout = low_word(here) == stroke.keyboard_layout;
+        let is_same_layout = keyboard_of(here) == stroke.keyboard_layout;
         let text = stroke.text.as_deref().filter(|_| !is_same_layout);
         let pressed = match text {
             None => key_on(here, stroke, is_same_layout),
@@ -104,12 +114,56 @@ impl Hands {
     }
 }
 
-pub fn pointer() -> Pointer {
+pub fn pointer() -> Option<Pointer> {
     let mut at = POINT::default();
-    let _ = unsafe { GetCursorPos(&mut at) };
-    Pointer {
+    unsafe { GetCursorPos(&mut at) }.ok()?;
+    Some(Pointer {
         at: (at.x, at.y),
         is_held_by_a_program: is_confined() || is_hidden(),
+    })
+}
+
+pub fn is_down(key: u16) -> bool {
+    let state = unsafe { GetAsyncKeyState(key.into()) };
+    state < 0
+}
+
+pub fn is_window_in_front_out_of_reach() -> bool {
+    let mut process = 0;
+    unsafe { GetWindowThreadProcessId(GetForegroundWindow(), Some(&mut process)) };
+    if process == 0 {
+        return false;
+    }
+    let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process) })
+    else {
+        return true;
+    };
+    let mut token = HANDLE::default();
+    let is_out_of_reach = unsafe { OpenProcessToken(process, TOKEN_QUERY, &mut token) }.is_err();
+    if !is_out_of_reach {
+        let _ = unsafe { CloseHandle(token) };
+    }
+    let _ = unsafe { CloseHandle(process) };
+    is_out_of_reach
+}
+
+pub fn stay_awake() {
+    unsafe { SetThreadExecutionState(ES_SYSTEM_REQUIRED | ES_DISPLAY_REQUIRED) };
+}
+
+pub fn release_here(stroke: &Stroke) {
+    hide_the_release_of(stroke);
+    press_here(stroke);
+}
+
+fn hide_the_release_of(stroke: &Stroke) {
+    const MENU_KEYS: [u16; 5] = [0x5B, 0x5C, 0x12, 0xA4, 0xA5];
+    const UNASSIGNED: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
+    if MENU_KEYS.contains(&stroke.key) {
+        send(&[
+            key_input(UNASSIGNED, 0, false, false),
+            key_input(UNASSIGNED, 0, false, true),
+        ]);
     }
 }
 
@@ -122,6 +176,9 @@ pub fn press_here(stroke: &Stroke) {
 }
 
 pub fn toggles() -> Toggles {
+    let mut message = MSG::default();
+    let _brings_the_state_of_the_keys_up_to_date =
+        unsafe { PeekMessageW(&mut message, None, 0, 0, PM_NOREMOVE) };
     let is_on = |key: VIRTUAL_KEY| unsafe { GetKeyState(key.0.into()) } & 1 != 0;
     Toggles {
         caps: is_on(VK_CAPITAL),
@@ -135,8 +192,8 @@ pub fn layout_in_front() -> HKL {
     unsafe { GetKeyboardLayout(thread) }
 }
 
-pub fn low_word(layout: HKL) -> u32 {
-    layout.0 as usize as u32 & 0xFFFF
+pub fn keyboard_of(layout: HKL) -> u32 {
+    (layout.0 as usize as u32) >> 16
 }
 
 fn switch_to(wanted: Toggles) {
@@ -171,7 +228,8 @@ fn is_hidden() -> bool {
         cbSize: size_of::<CURSORINFO>() as u32,
         ..Default::default()
     };
-    unsafe { GetCursorInfo(&mut info) }.is_ok() && info.flags.0 == 0
+    let has_a_mouse = unsafe { GetSystemMetrics(SM_MOUSEPRESENT) } != 0;
+    has_a_mouse && unsafe { GetCursorInfo(&mut info) }.is_ok() && info.flags.0 == 0
 }
 
 fn key_on(here: HKL, stroke: &Stroke, is_same_layout: bool) -> Pressed {

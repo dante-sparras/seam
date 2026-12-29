@@ -15,11 +15,7 @@ use seam_net::{Answering, RemoteAnswer, RemoteReply, ShareStream, ThisComputer};
 use seam_screen::{Picture, take_picture};
 
 use crate::{
-    choices::SharedChoices,
-    config::ConfigFile,
-    log::Action,
-    oversight::Oversight,
-    sharing::{Sharing, be_shared_by},
+    choices::SharedChoices, config::ConfigFile, log::Action, oversight::Oversight, sharing::Sharing,
 };
 
 type BeingShared = Pin<Box<dyn Future<Output = ()> + Send>>;
@@ -31,7 +27,6 @@ pub struct SignedInComputer {
     pub config: ConfigFile,
     pub real_input: Arc<RealInput<WindowsHands, PersonWatch>>,
     pub choices: Arc<SharedChoices>,
-    pub own_id: ComputerId,
     pub sharing: Arc<OnceLock<Arc<Sharing>>>,
 }
 
@@ -53,14 +48,13 @@ impl ThisComputer for SignedInComputer {
         self.sharing.get()?.pointer_is_on()
     }
 
-    fn be_shared_by(&self, main: ComputerId, stream: ShareStream) -> BeingShared {
-        Box::pin(be_shared_by(
-            main,
-            self.own_id,
-            stream,
-            Arc::clone(&self.choices),
-            Arc::clone(&self.permissions),
-        ))
+    fn be_shared_by(&self, stream: ShareStream) -> BeingShared {
+        let sharing = self.sharing.get().cloned();
+        Box::pin(async move {
+            if let Some(sharing) = sharing {
+                sharing.be_shared_by(stream).await;
+            }
+        })
     }
 
     fn look(&self, agent: Agent, look: Look) -> Answering {
@@ -149,8 +143,8 @@ impl ThisComputer for Overseen {
         self.computer.pointer_is_on()
     }
 
-    fn be_shared_by(&self, main: ComputerId, stream: ShareStream) -> BeingShared {
-        self.computer.be_shared_by(main, stream)
+    fn be_shared_by(&self, stream: ShareStream) -> BeingShared {
+        self.computer.be_shared_by(stream)
     }
 
     fn take_screenshot(&self, agent: Agent, monitor: Option<u32>) -> Answering {

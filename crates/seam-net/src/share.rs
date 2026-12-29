@@ -1,9 +1,9 @@
 use std::io;
 
 use quinn::{RecvStream, SendStream};
-use serde::{Serialize, de::DeserializeOwned};
+use tokio::io::AsyncReadExt;
 
-use crate::frame;
+const LONGEST: u32 = 64 * 1024;
 
 pub struct ShareStream {
     send: ShareSender,
@@ -28,13 +28,27 @@ impl ShareStream {
 }
 
 impl ShareSender {
-    pub async fn send(&mut self, message: &impl Serialize) -> io::Result<()> {
-        frame::send(&mut self.0, message).await
+    pub async fn send(&mut self, bytes: &[u8]) -> io::Result<()> {
+        if bytes.is_empty() {
+            return Ok(());
+        }
+        let length = u32::try_from(bytes.len()).map_err(io::Error::other)?;
+        let whole = [&length.to_be_bytes(), bytes].concat();
+        self.0.write_all(&whole).await.map_err(io::Error::other)
     }
 }
 
 impl ShareReceiver {
-    pub async fn receive<M: DeserializeOwned>(&mut self) -> io::Result<M> {
-        frame::receive(&mut self.0).await
+    pub async fn receive(&mut self) -> io::Result<Vec<u8>> {
+        let length = self.0.read_u32().await?;
+        if length > LONGEST {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        let mut bytes = vec![0; length as usize];
+        self.0
+            .read_exact(&mut bytes)
+            .await
+            .map_err(io::Error::other)?;
+        Ok(bytes)
     }
 }

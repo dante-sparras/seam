@@ -17,6 +17,18 @@ pub enum Button {
     Forward,
 }
 
+impl Button {
+    pub fn key(self) -> u16 {
+        match self {
+            Self::Left => 1,
+            Self::Right => 2,
+            Self::Middle => 4,
+            Self::Back => 5,
+            Self::Forward => 6,
+        }
+    }
+}
+
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Stroke {
     pub key: u16,
@@ -47,15 +59,32 @@ pub struct Toggles {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToOther {
-    Enter { at: Spot, toggles: Toggles },
-    Move { right: i32, down: i32 },
-    Button { button: Button, is_down: bool },
-    Wheel { up: i32, right: i32 },
+    Enter {
+        visit: u32,
+        at: Spot,
+        toggles: Toggles,
+    },
+    Move {
+        right: i32,
+        down: i32,
+    },
+    Button {
+        button: Button,
+        is_down: bool,
+    },
+    Wheel {
+        up: i32,
+        right: i32,
+    },
     Key(Stroke),
     Leave,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ToMain {
-    Reached { to: ComputerId, at: Spot },
+    Reached {
+        visit: u32,
+        to: ComputerId,
+        at: Spot,
+    },
 }

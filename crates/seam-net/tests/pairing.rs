@@ -48,11 +48,7 @@ impl ThisComputer for Pretend {
         None
     }
 
-    fn be_shared_by(
-        &self,
-        _: ComputerId,
-        _: ShareStream,
-    ) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+    fn be_shared_by(&self, _: ShareStream) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
         Box::pin(async {})
     }
 

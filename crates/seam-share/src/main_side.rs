@@ -42,6 +42,7 @@ pub struct MainSide {
     held: Vec<Stroke>,
     buttons: BTreeSet<Button>,
     toggles: Toggles,
+    visit: u32,
 }
 
 impl MainSide {
@@ -55,11 +56,36 @@ impl MainSide {
             held: Vec::new(),
             buttons: BTreeSet::new(),
             toggles: Toggles::default(),
+            visit: 0,
         }
     }
 
     pub fn pointer_is_on(&self) -> ComputerId {
         self.away_on.unwrap_or(self.own)
+    }
+
+    pub fn holds_anything(&self) -> bool {
+        !self.held.is_empty() || !self.buttons.is_empty()
+    }
+
+    pub fn holds(&self, stroke: &Stroke) -> bool {
+        self.held
+            .iter()
+            .any(|held| (held.key, held.is_extended) == (stroke.key, stroke.is_extended))
+    }
+
+    pub fn forget_what_is_up(&mut self, is_down: impl Fn(u16) -> bool) {
+        if !self.is_away() {
+            self.held.retain(|held| is_down(held.key));
+            self.buttons.retain(|button| is_down(button.key()));
+        }
+    }
+
+    pub fn lose_the_desktop(&mut self) -> Vec<Effect> {
+        self.held.clear();
+        self.buttons.clear();
+        let middle = middle_of_the_first_monitor(&self.layout, self.own);
+        self.come_home(middle.unwrap_or_default())
     }
 
     pub fn is_away(&self) -> bool {
@@ -83,6 +109,11 @@ impl MainSide {
     pub fn everyone_is_gone(&mut self) -> Vec<Effect> {
         self.ready.clear();
         self.come_home_unless_welcome()
+    }
+
+    pub fn has_nothing_to_do_at(&self, place: (i32, i32)) -> bool {
+        let next = || beyond_the_edge(&self.layout, self.own, place, |id| self.is_welcome(id));
+        !self.is_away() && next().is_none()
     }
 
     pub fn moved(&mut self, moved: Moved) -> (Verdict, Vec<Effect>) {
@@ -149,9 +180,15 @@ impl MainSide {
         }
     }
 
-    pub fn reached(&mut self, from: ComputerId, to: ComputerId, at: Spot) -> Vec<Effect> {
+    pub fn reached(
+        &mut self,
+        from: ComputerId,
+        visit: u32,
+        to: ComputerId,
+        at: Spot,
+    ) -> Vec<Effect> {
         let must_stay = self.is_locked || !self.buttons.is_empty();
-        if self.away_on != Some(from) || must_stay {
+        if self.away_on != Some(from) || self.visit != visit || must_stay {
             return Vec::new();
         }
         if to == self.own {
@@ -166,6 +203,7 @@ impl MainSide {
     fn cross(&mut self, to: ComputerId, at: Spot) -> Vec<Effect> {
         let mut effects = Vec::new();
         let before = self.away_on.replace(to);
+        self.visit = self.visit.wrapping_add(1);
         match before {
             Some(before) => effects.push(Effect::Send(before, ToOther::Leave)),
             None => {
@@ -183,6 +221,7 @@ impl MainSide {
         effects.push(Effect::Send(
             to,
             ToOther::Enter {
+                visit: self.visit,
                 at,
                 toggles: self.toggles,
             },
@@ -378,7 +417,7 @@ mod tests {
             x: 5117,
             y: 1200,
         };
-        let effects = main.reached(LAPTOP, DESKTOP, home);
+        let effects = main.reached(LAPTOP, 1, DESKTOP, home);
         assert!(effects.contains(&Effect::PressHere(stroke(CTRL, true))));
         assert!(sent(&effects).contains(&&ToOther::Leave));
         assert_eq!(main.key(stroke(CTRL, false)).0, Verdict::LetPass);
@@ -394,8 +433,8 @@ mod tests {
             y: 1000,
         };
 
-        assert!(main.reached(STUDIO, DESKTOP, home).is_empty());
-        let effects = main.reached(LAPTOP, DESKTOP, home);
+        assert!(main.reached(STUDIO, 1, DESKTOP, home).is_empty());
+        let effects = main.reached(LAPTOP, 1, DESKTOP, home);
 
         assert_eq!(main.pointer_is_on(), DESKTOP);
         assert!(effects.contains(&Effect::ShowPointer));
@@ -435,7 +474,7 @@ mod tests {
             y: 500,
         };
 
-        let effects = main.reached(LAPTOP, STUDIO, there);
+        let effects = main.reached(LAPTOP, 1, STUDIO, there);
 
         assert_eq!(main.pointer_is_on(), STUDIO);
         assert_eq!(effects[0], Effect::Send(LAPTOP, ToOther::Leave));
@@ -456,8 +495,50 @@ mod tests {
             y: 1000,
         };
 
-        assert!(main.reached(LAPTOP, DESKTOP, home).is_empty());
+        assert!(main.reached(LAPTOP, 1, DESKTOP, home).is_empty());
         main.button(Button::Left, false);
-        assert!(!main.reached(LAPTOP, DESKTOP, home).is_empty());
+        assert!(!main.reached(LAPTOP, 1, DESKTOP, home).is_empty());
+    }
+
+    #[test]
+    fn an_answer_from_an_earlier_visit_does_not_pull_the_pointer_back() {
+        let mut main = sharing();
+        cross(&mut main);
+        let home = Spot {
+            monitor: 2,
+            x: 5117,
+            y: 1000,
+        };
+        main.reached(LAPTOP, 1, DESKTOP, home);
+        cross(&mut main);
+
+        assert!(main.reached(LAPTOP, 1, DESKTOP, home).is_empty());
+        assert!(!main.reached(LAPTOP, 2, DESKTOP, home).is_empty());
+    }
+
+    #[test]
+    fn a_key_whose_release_was_never_seen_does_not_go_along() {
+        let mut main = sharing();
+        main.key(stroke(0x5B, true));
+        main.button(Button::Left, true);
+
+        main.forget_what_is_up(|_| false);
+        let effects = cross(&mut main);
+
+        assert!(matches!(sent(&effects)[..], [ToOther::Enter { .. }]));
+    }
+
+    #[test]
+    fn a_locked_screen_brings_the_pointer_home_and_forgets_all_keys() {
+        let mut main = sharing();
+        cross(&mut main);
+        main.key(stroke(0x5B, true));
+
+        let effects = main.lose_the_desktop();
+
+        assert_eq!(main.pointer_is_on(), DESKTOP);
+        let presses = |effect: &&Effect| matches!(effect, Effect::PressHere(_));
+        assert_eq!(effects.iter().filter(presses).count(), 0);
+        assert!(!main.holds_anything());
     }
 }

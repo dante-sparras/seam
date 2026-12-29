@@ -1,3 +1,5 @@
+mod hands;
+mod lend;
 mod permissions;
 mod question;
 mod registration;
@@ -5,8 +7,9 @@ mod windows_service_host;
 
 use anyhow::Context;
 use clap::{Args, Parser, Subcommand};
+use lend::Lender;
 use seam_core::{ComputerId, ComputerName, Instance, Permission};
-use seam_ipc::{Endpoint, Listener, ServiceReply, ServiceRequest, Status};
+use seam_ipc::{Account, Endpoint, Listener, ServiceReply, ServiceRequest, Status};
 
 #[derive(Parser)]
 #[command(version, about = "The part of Seam that runs as SYSTEM")]
@@ -43,6 +46,16 @@ enum Command {
     },
     #[command(hide = true)]
     Run,
+    #[command(
+        hide = true,
+        about = "Hold the mouse and keyboard for the app of one person"
+    )]
+    Hands {
+        #[arg(long)]
+        session: u32,
+        #[arg(long)]
+        person: Account,
+    },
 }
 
 #[derive(Args)]
@@ -67,6 +80,12 @@ fn main() -> anyhow::Result<()> {
         Command::Deny { subject } => {
             permissions::deny(&instance, subject.computer, &subject.permissions)
         }
+        Command::Hands { session, person } => {
+            let runtime = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()?;
+            runtime.block_on(hands::lend(&instance, session, &person))
+        }
         Command::Run => windows_service_host::run(&instance),
     }
 }
@@ -83,16 +102,20 @@ fn run_until(
         let listener = Listener::bind(&Endpoint::service(instance))
             .with_context(|| format!("cannot start instance {instance}"))?;
         on_ready()?;
+        let lender = Lender::new(instance);
         tokio::select! {
-            result = listener.serve(|request| std::future::ready(handle(request).into())) => result?,
+            result = listener.serve(move |request| {
+                std::future::ready(handle(&lender, request).into())
+            }) => result?,
             () = stop => {}
         }
         Ok(())
     })
 }
 
-fn handle(request: ServiceRequest) -> ServiceReply {
+fn handle(lender: &Lender, request: ServiceRequest) -> ServiceReply {
     match request {
+        ServiceRequest::LendHands => ServiceReply::Hands(lender.lend()),
         ServiceRequest::Status => {
             ServiceReply::Status(Status::of_this_process(env!("CARGO_PKG_VERSION")))
         }

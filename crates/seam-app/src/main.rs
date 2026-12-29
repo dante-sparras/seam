@@ -29,8 +29,8 @@ use seam_ipc::{
     ThisComputer, Whereabouts, current_account,
 };
 use seam_net::{
-    DEFAULT_PORT, Network, PairedComputer, PairingState, RemoteAnswer, RemoteReply, RemoteRequest,
-    Settings, own_id,
+    DEFAULT_PORT, Identity, Network, PairedComputer, PairingState, RemoteAnswer, RemoteReply,
+    RemoteRequest, Settings,
 };
 use seam_screen::monitors_on_the_desk;
 
@@ -92,7 +92,7 @@ fn meant_instance() -> Instance {
     named.unwrap_or_default()
 }
 
-#[tokio::main(flavor = "current_thread")]
+#[tokio::main(flavor = "multi_thread", worker_threads = 3)]
 async fn main() -> ExitCode {
     console::use_the_terminal_that_started_this();
     let arguments = match Arguments::try_parse() {
@@ -150,7 +150,8 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
         Arc::clone(&oversight),
         Arc::clone(&sign_in),
     ));
-    let own_id = own_id(&folder)?;
+    let identity = Identity::load_or_create(&folder)?;
+    let own_id = identity.id;
     let choices = Arc::new(SharedChoices::load(&folder, own_id, name.clone()));
     let sharing = Arc::new(OnceLock::new());
     let network = Arc::new(Network::start(Settings {
@@ -169,19 +170,20 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
                 person: person.clone(),
                 config: config.clone(),
                 choices: Arc::clone(&choices),
-                own_id,
                 sharing: Arc::clone(&sharing),
                 real_input: Arc::new(RealInput::new(WindowsHands, person.clone())),
             },
         }),
     })?);
     let started = Sharing::new(
-        own_id,
+        instance.clone(),
+        identity,
         Arc::clone(&network),
         Arc::clone(&choices),
         person.clone(),
     );
     let sharing = Arc::clone(sharing.get_or_init(|| started));
+    tokio::spawn(Arc::clone(&sharing).look_for_rivals());
     tokio::spawn(Arc::clone(&sharing).follow_choices());
     tokio::spawn(follow_monitors(Arc::clone(&choices)));
     tokio::spawn(keep_choices_equal(
@@ -503,6 +505,7 @@ fn sharing_now(choices: &SharedChoices, sharing: &Sharing) -> seam_ipc::Sharing 
         is_on: shared.is_on,
         main: shared.layout.main,
         problem: sharing.problem(),
+        reaches_administrator_programs: sharing.reaches_administrator_programs(),
     }
 }
 

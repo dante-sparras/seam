@@ -14,6 +14,7 @@ pub enum Act {
     Button { button: Button, is_down: bool },
     Wheel { up: i32, right: i32 },
     Key(Stroke),
+    LetGo(Stroke),
     Toggle(Toggles),
     Tell(ToMain),
 }
@@ -27,6 +28,7 @@ pub struct Pointer {
 pub struct OtherSide {
     own: ComputerId,
     is_here: bool,
+    visit: u32,
     rest: (f64, f64),
     held: Vec<Stroke>,
     buttons: BTreeSet<Button>,
@@ -37,6 +39,7 @@ impl OtherSide {
         Self {
             own,
             is_here: false,
+            visit: 0,
             rest: (0.0, 0.0),
             held: Vec::new(),
             buttons: BTreeSet::new(),
@@ -45,9 +48,10 @@ impl OtherSide {
 
     pub fn receive(&mut self, message: ToOther, layout: &Layout, pointer: Pointer) -> Vec<Act> {
         match message {
-            ToOther::Enter { at, toggles } => {
+            ToOther::Enter { visit, at, toggles } => {
                 let mut acts = self.let_go();
                 self.is_here = true;
+                self.visit = visit;
                 acts.push(Act::PointTo { x: at.x, y: at.y });
                 acts.push(Act::Toggle(toggles));
                 acts
@@ -80,7 +84,7 @@ impl OtherSide {
         self.is_here = false;
         self.rest = (0.0, 0.0);
         let keys = self.held.drain(..).rev().map(|held| {
-            Act::Key(Stroke {
+            Act::LetGo(Stroke {
                 is_down: false,
                 text: None,
                 ..held
@@ -123,7 +127,11 @@ impl OtherSide {
         if self.buttons.is_empty()
             && let Some((next, at)) = beyond_the_edge(layout, self.own, to, is_in)
         {
-            acts.push(Act::Tell(ToMain::Reached { to: next, at }));
+            acts.push(Act::Tell(ToMain::Reached {
+                visit: self.visit,
+                to: next,
+                at,
+            }));
         }
         acts
     }
@@ -164,6 +172,7 @@ mod tests {
     fn entered() -> OtherSide {
         let mut laptop = OtherSide::new(LAPTOP);
         let enter = ToOther::Enter {
+            visit: 3,
             at: Spot {
                 monitor: 1,
                 x: 2,
@@ -215,7 +224,7 @@ mod tests {
         let acts = laptop.receive(step, &desk(), at(5, 800));
 
         assert_eq!(acts[0], Act::PointTo { x: 0, y: 800 });
-        let Act::Tell(ToMain::Reached { to, at }) = &acts[1] else {
+        let Act::Tell(ToMain::Reached { visit: 3, to, at }) = &acts[1] else {
             panic!("{acts:?}");
         };
         assert_eq!((*to, at.monitor, at.x), (DESKTOP, 2, 5117));
@@ -267,8 +276,8 @@ mod tests {
         assert_eq!(
             acts,
             [
-                Act::Key(stroke(65, false)),
-                Act::Key(stroke(0xA2, false)),
+                Act::LetGo(stroke(65, false)),
+                Act::LetGo(stroke(0xA2, false)),
                 Act::Button {
                     button: Button::Right,
                     is_down: false

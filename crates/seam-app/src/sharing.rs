@@ -1,98 +1,153 @@
 use std::{
     collections::HashMap,
-    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    io,
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        atomic::{AtomicU64, Ordering},
+    },
     time::Duration,
 };
 
-use seam_core::{ComputerId, Permission, PermissionStore};
+use seam_core::{ComputerId, Instance, Layout, Permission, PermissionStore};
 use seam_input::PersonWatch;
-use seam_net::{Network, ShareStream};
-use seam_screen::PhysicalPixels;
+use seam_ipc::{
+    Endpoint, ServiceReply, ServiceRequest, ask, borrow_hands, read_message, write_message,
+};
+use seam_net::{Identity, Network, Sealed, ShareStream};
 use seam_share::{
-    Capture, Effect, Hands, MainSide, OtherSide, ToMain, ToOther, pointer,
-    program_that_shares_the_mouse,
+    News, Order, Packets, Reach, ToMain, ToOther, packed, program_that_shares_the_mouse,
 };
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
-    task::JoinHandle,
-    time::{interval, sleep},
+    task::{JoinHandle, spawn_blocking},
+    time::{sleep, timeout},
 };
 
 use crate::choices::SharedChoices;
 
 const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_secs(1);
 const PAUSE_BETWEEN_TRIES: Duration = Duration::from_secs(2);
-const TIME_BETWEEN_PERMISSION_CHECKS: Duration = Duration::from_secs(1);
-
-type Senders = Arc<Mutex<HashMap<ComputerId, UnboundedSender<ToOther>>>>;
+const PAUSE_BETWEEN_LOOKS_FOR_RIVALS: Duration = Duration::from_secs(3);
+const TIME_TO_PROVE: Duration = Duration::from_secs(5);
+const TIME_FOR_THE_HELPER_TO_START: Duration = Duration::from_secs(3);
 
 pub struct Sharing {
     own: ComputerId,
+    instance: Instance,
+    identity: Identity,
     network: Arc<Network>,
     choices: Arc<SharedChoices>,
     person: PersonWatch,
-    active: Mutex<Option<Active>>,
-    problem: Mutex<Option<String>>,
+    next_line: AtomicU64,
+    state: Mutex<State>,
 }
 
-#[derive(Clone)]
-struct Line {
-    main: Arc<Mutex<MainSide>>,
-    capture: Arc<Capture>,
-    senders: Senders,
+#[derive(Default)]
+struct State {
+    reach: Option<UnboundedSender<Order>>,
+    arranged: Option<Arc<Layout>>,
+    is_capturing: bool,
+    is_lent_by_the_service: bool,
+    pointer_is_on: Option<ComputerId>,
+    problem: Option<String>,
+    talks: HashMap<ComputerId, Talk>,
+    rival: Option<&'static str>,
+    others: HashMap<ComputerId, UnboundedSender<ToOther>>,
+    lines: HashMap<u64, UnboundedSender<Vec<u8>>>,
 }
 
-struct Active {
-    line: Line,
-    lines: HashMap<ComputerId, JoinHandle<()>>,
+struct Talk {
+    link: Option<usize>,
+    task: JoinHandle<()>,
 }
 
-impl Line {
-    fn main(&self) -> MutexGuard<'_, MainSide> {
-        lock(&self.main)
+impl Drop for Talk {
+    fn drop(&mut self) {
+        self.task.abort();
+    }
+}
+
+impl State {
+    fn order(&self, order: Order) {
+        if let Some(reach) = &self.reach {
+            let _ = reach.send(order);
+        }
     }
 
-    fn act(&self, act: impl FnOnce(&mut MainSide) -> Vec<Effect>) {
-        let effects = act(&mut self.main());
-        self.capture.perform(effects);
+    fn stop_capturing(&mut self) {
+        if self.is_capturing {
+            self.is_capturing = false;
+            self.order(Order::Capture(false));
+        }
+        self.talks.clear();
+        self.others.clear();
     }
 }
 
 impl Sharing {
     pub fn new(
-        own: ComputerId,
+        instance: Instance,
+        identity: Identity,
         network: Arc<Network>,
         choices: Arc<SharedChoices>,
         person: PersonWatch,
     ) -> Arc<Self> {
         Arc::new(Self {
-            own,
+            own: identity.id,
+            instance,
+            identity,
             network,
             choices,
             person,
-            active: Mutex::default(),
-            problem: Mutex::default(),
+            next_line: AtomicU64::new(1),
+            state: Mutex::default(),
         })
     }
 
+    fn state(&self) -> MutexGuard<'_, State> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     pub fn problem(&self) -> Option<String> {
-        lock(&self.problem).clone()
+        self.state().problem.clone()
+    }
+
+    pub fn reaches_administrator_programs(&self) -> bool {
+        let state = self.state();
+        state.reach.is_some() && state.is_lent_by_the_service
     }
 
     pub fn pointer_is_on(&self) -> Option<ComputerId> {
-        let active = lock(&self.active);
-        active
-            .as_ref()
-            .map(|active| active.line.main().pointer_is_on())
+        self.state().pointer_is_on
+    }
+
+    pub async fn look_for_rivals(self: Arc<Self>) {
+        loop {
+            let is_on = self.choices.current().borrow().is_on;
+            let rival = if is_on {
+                spawn_blocking(program_that_shares_the_mouse)
+                    .await
+                    .ok()
+                    .flatten()
+            } else {
+                None
+            };
+            self.state().rival = rival;
+            sleep(PAUSE_BETWEEN_LOOKS_FOR_RIVALS).await;
+        }
     }
 
     pub async fn follow_choices(self: Arc<Self>) {
         let (mut changes, mut links) = (self.choices.current(), self.network.links_made());
         loop {
-            changes.borrow_and_update();
+            let is_on = changes.borrow_and_update().is_on;
             links.borrow_and_update();
-            let started = self.start_or_stop();
-            *lock(&self.problem) = started.err();
+            if is_on {
+                self.reach_out().await;
+                self.start_or_stop_capturing();
+            } else {
+                self.let_go();
+            }
             tokio::select! {
                 _ = changes.changed() => {}
                 _ = links.changed() => {}
@@ -101,114 +156,278 @@ impl Sharing {
         }
     }
 
-    fn start_or_stop(self: &Arc<Self>) -> Result<(), String> {
-        let shared = self.choices.current().borrow().clone();
-        let should_share = shared.is_on && shared.layout.main == Some(self.own);
-        let rival = should_share.then(program_that_shares_the_mouse).flatten();
-        let mut active = lock(&self.active);
-        if !should_share || rival.is_some() {
-            if let Some(ended) = active.take() {
-                ended.end();
+    fn let_go(&self) {
+        let mut state = self.state();
+        state.stop_capturing();
+        state.reach = None;
+        state.arranged = None;
+        state.lines.clear();
+        state.problem = None;
+    }
+
+    async fn reach_out(self: &Arc<Self>) {
+        if self.state().reach.is_some() {
+            return;
+        }
+        let (orders, obeyed) = unbounded_channel();
+        let (told, news) = unbounded_channel();
+        let lent = self.borrow_from_the_service().await;
+        let is_lent = lent.is_some();
+        match lent {
+            Some(pipe) => {
+                tokio::spawn(pass_on(pipe, obeyed, told));
             }
-            return rival.map_or(Ok(()), |rival| {
-                Err(format!(
-                    "{rival} is running here and shares the mouse. End it first"
-                ))
+            None => {
+                let permissions = PermissionStore::of(&self.instance);
+                let reach = Reach::new(told, move |computer| {
+                    permissions
+                        .permissions_of(computer)
+                        .contains(&Permission::Share)
+                });
+                tokio::spawn(reach.follow(obeyed));
+            }
+        }
+        {
+            let mut state = self.state();
+            state.reach = Some(orders);
+            state.is_lent_by_the_service = is_lent;
+        }
+        tokio::spawn(Arc::clone(self).hear(news));
+    }
+
+    async fn borrow_from_the_service(
+        &self,
+    ) -> Option<tokio::net::windows::named_pipe::NamedPipeClient> {
+        let service = Endpoint::service(&self.instance);
+        let answer = ask(&service, &ServiceRequest::LendHands).await.ok()?;
+        let ServiceReply::Hands(Ok(path)) = answer.reply else {
+            return None;
+        };
+        if !answer.from.is_system() {
+            return None;
+        }
+        let waiting = async {
+            loop {
+                match borrow_hands(&path) {
+                    Ok(pipe) => return Some(pipe),
+                    Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return None,
+                    Err(_) => sleep(Duration::from_millis(50)).await,
+                }
+            }
+        };
+        timeout(TIME_FOR_THE_HELPER_TO_START, waiting).await.ok()?
+    }
+
+    async fn hear(self: Arc<Self>, mut news: UnboundedReceiver<News>) {
+        while let Some(news) = news.recv().await {
+            let mut state = self.state();
+            match news {
+                News::Send { to, message } => {
+                    if let Some(other) = state.others.get(&to) {
+                        let _ = other.send(message);
+                    }
+                }
+                News::PointerIsOn(on) => {
+                    state.pointer_is_on = on;
+                    let is_away = on.is_some_and(|on| on != self.own);
+                    self.person.is_at_another_computer(is_away);
+                }
+                News::Reply { line, bytes } => {
+                    if let Some(line) = state.lines.get(&line) {
+                        let _ = line.send(bytes);
+                    }
+                }
+                News::Refused { line } => {
+                    state.lines.remove(&line);
+                }
+                News::CannotCapture(problem) => {
+                    state.is_capturing = false;
+                    state.problem = Some(problem);
+                }
+            }
+        }
+        let mut state = self.state();
+        state.reach = None;
+        state.arranged = None;
+        state.pointer_is_on = None;
+        state.lines.clear();
+        state.stop_capturing();
+        self.person.is_at_another_computer(false);
+    }
+
+    fn start_or_stop_capturing(self: &Arc<Self>) {
+        let layout = self.choices.shown();
+        let is_main = layout.main == Some(self.own);
+        let mut state = self.state();
+        let rival = state.rival.filter(|_| is_main);
+        if state.arranged.as_ref() != Some(&layout) {
+            state.order(Order::Arrange {
+                own: self.own,
+                layout: layout.as_ref().clone(),
             });
+            state.arranged = Some(Arc::clone(&layout));
         }
-        if active.is_none() {
-            *active = Some(self.start().map_err(|error| error.to_string())?);
+        state.problem = rival
+            .map(|rival| format!("{rival} is running here and shares the mouse. End it first"));
+        if !is_main || rival.is_some() {
+            return state.stop_capturing();
         }
-        if let Some(active) = active.as_mut() {
-            active
-                .line
-                .act(|main| main.arrange(self.choices.shown().as_ref().clone()));
-            active.lines.retain(|_, line| !line.is_finished());
-            for computer in self.network.computers() {
-                let is_wanted = shared.layout.computers.contains_key(&computer.id);
-                if computer.connected && is_wanted && !active.lines.contains_key(&computer.id) {
-                    let line = active.line.clone();
-                    let task = talk_to(Arc::clone(&self.network), computer.id, line);
-                    active.lines.insert(computer.id, tokio::spawn(task));
+        if !state.is_capturing {
+            state.is_capturing = true;
+            state.order(Order::Capture(true));
+        }
+        let pointer_is_on = state.pointer_is_on;
+        state.talks.retain(|computer, talk| {
+            let has_a_newer_link = self.network.link_to(*computer) != talk.link;
+            let is_there = pointer_is_on == Some(*computer);
+            !talk.task.is_finished() && (is_there || !has_a_newer_link)
+        });
+        for computer in self.network.computers() {
+            let is_wanted = computer.connected && layout.computers.contains_key(&computer.id);
+            if is_wanted && !state.talks.contains_key(&computer.id) {
+                let talk = Talk {
+                    link: self.network.link_to(computer.id),
+                    task: tokio::spawn(Arc::clone(self).talk_to(computer.id)),
+                };
+                state.talks.insert(computer.id, talk);
+            }
+        }
+    }
+
+    async fn talk_to(self: Arc<Self>, computer: ComputerId) {
+        let _ended = self.stay_in_touch_with(computer).await;
+        {
+            let mut state = self.state();
+            state.others.remove(&computer);
+            state.order(Order::Gone(computer));
+        }
+        sleep(PAUSE_BETWEEN_TRIES).await;
+    }
+
+    async fn stay_in_touch_with(&self, computer: ComputerId) -> io::Result<()> {
+        let mut stream = self
+            .network
+            .share_with(computer)
+            .await
+            .map_err(|_| io::ErrorKind::PermissionDenied)?;
+        let mut sealed = Sealed::by(&self.identity)?;
+        let (send, receive) = stream.halves();
+        let proving = async {
+            while sealed.proven().is_none() {
+                send.send(&sealed.to_send()?).await?;
+                sealed.open(&receive.receive().await?)?;
+            }
+            send.send(&sealed.to_send()?).await
+        };
+        timeout(TIME_TO_PROVE, proving).await??;
+
+        let (sender, mut outgoing) = unbounded_channel();
+        {
+            let mut state = self.state();
+            state.others.insert(computer, sender);
+            state.order(Order::Ready(computer));
+        }
+        let mut packets = Packets::default();
+        let (arrived, mut incoming) = unbounded_channel();
+        let reading = async {
+            while let Ok(bytes) = receive.receive().await {
+                if arrived.send(bytes).is_err() {
+                    break;
                 }
             }
-        }
-        Ok(())
-    }
-
-    fn start(&self) -> std::io::Result<Active> {
-        let main = Arc::new(Mutex::new(MainSide::new(self.own)));
-        let senders = Senders::default();
-        let (outgoing, person) = (Arc::clone(&senders), self.person.clone());
-        let capture = Capture::start(
-            Arc::clone(&main),
-            move |to, message| {
-                if let Some(sender) = lock(&outgoing).get(&to) {
-                    let _ = sender.send(message);
-                }
-            },
-            move |is_away| person.is_at_another_computer(is_away),
-        )?;
-        Ok(Active {
-            line: Line {
-                main,
-                capture: Arc::new(capture),
-                senders,
-            },
-            lines: HashMap::new(),
-        })
-    }
-}
-
-impl Active {
-    fn end(self) {
-        self.line.act(MainSide::everyone_is_gone);
-        for line in self.lines.into_values() {
-            line.abort();
-        }
-    }
-}
-
-async fn talk_to(network: Arc<Network>, computer: ComputerId, line: Line) {
-    let Ok(mut stream) = network.share_with(computer).await else {
-        return sleep(PAUSE_BETWEEN_TRIES).await;
-    };
-    let (sender, mut outgoing) = unbounded_channel();
-    lock(&line.senders).insert(computer, sender);
-    line.main().is_ready(computer);
-    let _ended = stay_in_touch(&mut stream, &mut outgoing, computer, &line).await;
-    lock(&line.senders).remove(&computer);
-    line.act(|main| main.is_gone(computer));
-}
-
-async fn stay_in_touch(
-    stream: &mut ShareStream,
-    outgoing: &mut UnboundedReceiver<ToOther>,
-    computer: ComputerId,
-    line: &Line,
-) -> std::io::Result<()> {
-    let (send, receive) = stream.halves();
-    let sending = async {
-        while let Some(first) = outgoing.recv().await {
-            let mut waiting = vec![first];
-            while let Ok(next) = outgoing.try_recv() {
-                waiting.push(next);
-            }
-            for message in moves_together(waiting) {
-                send.send(&message).await?;
-            }
-        }
-        Ok(())
-    };
-    let receiving = async {
+        };
+        tokio::pin!(reading);
         loop {
-            let ToMain::Reached { to, at } = receive.receive().await?;
-            line.act(|main| main.reached(computer, to, at));
+            tokio::select! {
+                () = &mut reading => return Ok(()),
+                first = outgoing.recv() => {
+                    let Some(first) = first else {
+                        return Ok(());
+                    };
+                    let mut waiting = vec![first];
+                    while let Ok(next) = outgoing.try_recv() {
+                        waiting.push(next);
+                    }
+                    for message in moves_together(waiting) {
+                        sealed.put_in(&packed(&message)?)?;
+                    }
+                    send.send(&sealed.to_send()?).await?;
+                }
+                Some(bytes) = incoming.recv() => {
+                    let opened = sealed.open(&bytes)?;
+                    for message in packets.take::<ToMain>(&opened)? {
+                        let ToMain::Reached { visit, to, at } = message;
+                        self.state().order(Order::Reached {
+                            from: computer,
+                            visit,
+                            to,
+                            at,
+                        });
+                    }
+                }
+            }
+        }
+    }
+
+    pub async fn be_shared_by(self: Arc<Self>, mut stream: ShareStream) {
+        let line = self.next_line.fetch_add(1, Ordering::Relaxed);
+        let (sender, mut replies) = unbounded_channel();
+        {
+            let mut state = self.state();
+            if state.reach.is_none() {
+                return;
+            }
+            state.lines.insert(line, sender);
+            state.order(Order::Opened { line });
+        }
+        let (send, receive) = stream.halves();
+        let (receiving, replying) = (
+            async {
+                while let Ok(bytes) = receive.receive().await {
+                    self.state().order(Order::Received { line, bytes });
+                }
+            },
+            async {
+                while let Some(bytes) = replies.recv().await {
+                    if send.send(&bytes).await.is_err() {
+                        break;
+                    }
+                }
+            },
+        );
+        tokio::select! {
+            () = receiving => {}
+            () = replying => {}
+        }
+        let mut state = self.state();
+        state.lines.remove(&line);
+        state.order(Order::Closed { line });
+    }
+}
+
+async fn pass_on(
+    pipe: tokio::net::windows::named_pipe::NamedPipeClient,
+    mut orders: UnboundedReceiver<Order>,
+    news: UnboundedSender<News>,
+) {
+    let (mut from_helper, mut to_helper) = tokio::io::split(pipe);
+    let ordering = async {
+        while let Some(order) = orders.recv().await {
+            if write_message(&mut to_helper, &order).await.is_err() {
+                break;
+            }
+        }
+    };
+    let hearing = async {
+        while let Ok(heard) = read_message::<News>(&mut from_helper).await {
+            if news.send(heard).is_err() {
+                break;
+            }
         }
     };
     tokio::select! {
-        ended = sending => ended,
-        ended = receiving => ended,
+        () = ordering => {}
+        () = hearing => {}
     }
 }
 
@@ -224,58 +443,6 @@ fn moves_together(messages: Vec<ToOther>) -> Vec<ToOther> {
         }
     }
     together
-}
-
-pub async fn be_shared_by(
-    from: ComputerId,
-    own: ComputerId,
-    mut stream: ShareStream,
-    choices: Arc<SharedChoices>,
-    permissions: Arc<PermissionStore>,
-) {
-    let mut other = OtherSide::new(own);
-    let mut hands = Hands::default();
-    let is_welcome = || {
-        let is_main = choices.current().borrow().layout.main == Some(from);
-        is_main
-            && permissions
-                .permissions_of(from)
-                .contains(&Permission::Share)
-    };
-    let mut check = interval(TIME_BETWEEN_PERMISSION_CHECKS);
-    let (send, receive) = stream.halves();
-    loop {
-        let message: ToOther = tokio::select! {
-            message = receive.receive() => match message {
-                Ok(message) => message,
-                Err(_) => break,
-            },
-            _ = check.tick() => {
-                if is_welcome() {
-                    continue;
-                }
-                break;
-            }
-        };
-        if matches!(message, ToOther::Enter { .. }) && !is_welcome() {
-            break;
-        }
-        let told = {
-            let _physical_pixels = PhysicalPixels::on_this_thread();
-            let layout = choices.shown();
-            hands.perform(other.receive(message, &layout, pointer()))
-        };
-        for message in told {
-            if send.send(&message).await.is_err() {
-                break;
-            }
-        }
-    }
-    hands.perform(other.let_go());
-}
-
-fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
-    shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

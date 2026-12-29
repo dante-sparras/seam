@@ -14,6 +14,7 @@ The person moves one mouse and keyboard from computer to computer by pushing the
 - Nothing crosses while a button is held, or while a program holds or hides the pointer, as games and 3D views do.
 - `seam computers` says which computer has the shared pointer. The person counts as active there, so agents can use the real mouse of the main computer meanwhile.
 - The stop hotkey stops agents on the computer that has the pointer.
+- With Seam's service installed on both, it also works in programs that run as administrator. `seam sharing` says when it does not.
 - When the other computer is lost, the pointer comes home to the middle, and no key stays down.
 
 ## How to get to it (user POV)
@@ -26,6 +27,7 @@ The driver crosses for real, so that part runs in CI only. Both copies are on on
 
 ## Gotchas
 
-- Windows does not give programs the mouse and keyboard while a program that runs as administrator is in front, so nothing crosses then.
+- Without the service, nothing crosses while a program that runs as administrator is in front, and the pointer comes home when one comes to the front.
+- The login screen, the lock screen and administrator prompts are out of reach. When the other computer shows one, the pointer comes home.
 - The other computer can be silent for up to 9 seconds before it counts as lost.
 - Its own mouse and keyboard keep working on the other computer, and never leave it.
