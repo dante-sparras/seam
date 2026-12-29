@@ -12,12 +12,13 @@ Set-StrictMode -Version Latest
 $desktop = "drive-$PID-desktop"
 $laptop = "drive-$PID-laptop"
 $stranger = "drive-$PID-stranger"
-$copies = @($desktop, $laptop, $stranger)
+$twin = "drive-$PID-twin"
+$copies = @($desktop, $laptop, $stranger, $twin)
 $ports = @{}
 
-function Start-App([string] $Copy) {
+function Start-App([string] $Copy, [string] $Name = $Copy) {
     $address = $OnTheNetwork ? "[::]:$($ports[$Copy])" : "127.0.0.1:$($ports[$Copy])"
-    $process = Start-Program $app @('--instance', $Copy, '--name', $Copy, '--listen', $address)
+    $process = Start-Program $app @('--instance', $Copy, '--name', $Name, '--listen', $address)
     $null = Wait-Until "app of $Copy running" { (& $seam status --json --instance $Copy | ConvertFrom-Json).app.state -eq 'running' }
     $process
 }
@@ -93,6 +94,34 @@ try {
     Start-Sleep -Seconds 5
     Assert-Equal "$desktop=False" (Get-Connections $stranger) 'stranger that claims to be paired'
     Assert-Equal "$laptop=True" (Get-Connections $desktop) 'computers the desktop accepts'
+
+    $null = Start-App $twin $laptop
+    $waiting = Start-Pair $twin @('--json')
+    $null = Read-Step $waiting 'waiting'
+    $calling = Start-Pair $desktop @("127.0.0.1:$($ports[$twin])", '--json')
+    foreach ($side in $calling, $waiting) {
+        $null = Read-Step $side 'compare'
+        $side.StandardInput.WriteLine('yes')
+    }
+    foreach ($side in $calling, $waiting) { Assert-Equal 0 (Wait-Exit $side) 'exit code of pairing with a second computer of the same name' }
+    Wait-Until 'two computers with one name connected' { (Get-Connections $desktop) -eq "$laptop=True,$laptop=True" }
+    $twinId = (& $seam status --json --instance $twin | ConvertFrom-Json).this_computer.id
+    $refused = (& $seam unpair $laptop --instance $desktop 2>&1) -join ' '
+    Assert-Equal 1 $LASTEXITCODE 'exit code of unpairing by a name that two computers have'
+    Assert-Equal $true ($refused -match 'more than one paired computer is named') 'reason naming the problem'
+
+    Assert-Equal "$laptop is not paired with this computer any more" (& $seam unpair $twinId.ToUpperInvariant() --instance $desktop) 'answer to unpairing by id'
+    $left = (& $seam computers --json --instance $desktop | ConvertFrom-Json).paired
+    Assert-Equal "1 $true $false" "$(@($left).Count) $($left[0].connected) $($left[0].id -eq $twinId)" 'other computer with that name staying connected'
+    Wait-Until 'unpaired computer showing the desktop as not connected' { (Get-Connections $twin) -eq "$desktop=False" } -Seconds 3
+    Start-Sleep -Seconds 4
+    Assert-Equal "$desktop=False" (Get-Connections $twin) 'unpaired computer after it tried again'
+    $refused = (& $seam unpair $twinId --instance $desktop 2>&1) -join ' '
+    Assert-Equal $true ($refused -match 'no paired computer has the id') 'unpairing a second time being refused'
+
+    $gone = & $seam unpair $laptop --json --instance $desktop | ConvertFrom-Json
+    Assert-Equal $laptop $gone.name 'name in the JSON answer'
+    Assert-Equal '' (Get-Connections $desktop) 'computers paired after unpairing both'
 }
 finally {
     Stop-Started

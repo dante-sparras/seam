@@ -7,6 +7,7 @@ use tokio::time::timeout;
 
 const WINDOW_FOR_A_PAIRED_COMPUTER: VarInt = VarInt::from_u32(16 * 1024 * 1024);
 const REPLACED: VarInt = VarInt::from_u32(2);
+const UNPAIRED: VarInt = VarInt::from_u32(3);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Run(pub u64);
@@ -57,6 +58,17 @@ impl Links {
         }
         !is_duplicate
     }
+
+    pub fn cut(&mut self, id: ComputerId) {
+        let current = self.current.remove(&id).map(|link| link.connection);
+        for connection in current.into_iter().chain(self.finishing.remove(&id)) {
+            close_as_unpaired(&connection);
+        }
+    }
+}
+
+pub fn close_as_unpaired(connection: &Connection) {
+    connection.close(UNPAIRED, b"not paired any more");
 }
 
 async fn close_after_the_longest_request(connection: Connection) {

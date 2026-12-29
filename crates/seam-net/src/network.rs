@@ -1,5 +1,5 @@
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs, io,
     net::{IpAddr, SocketAddr},
     path::PathBuf,
@@ -32,7 +32,7 @@ use crate::{
         receive_up_to, send, send_payload,
     },
     identity::Identity,
-    links::{Link, Links, Run},
+    links::{Link, Links, Run, close_as_unpaired},
     pairing::{ChannelBinding, Meeting, propose, respond},
     remote::{
         LONGEST_WAIT_FOR_THE_PERSON, RemoteAnswer, RemoteReply, RemoteRequest, TIME_ON_THE_WAY,
@@ -103,6 +103,7 @@ struct State {
     nearby: HashMap<ComputerId, Nearby>,
     attempt: Attempt,
     places: HashMap<(ComputerId, bool), Arc<Semaphore>>,
+    unpaired_since_the_code: HashSet<ComputerId>,
 }
 
 struct Shared {
@@ -154,6 +155,7 @@ impl Network {
                 nearby: HashMap::new(),
                 attempt: Attempt::none(),
                 places: HashMap::new(),
+                unpaired_since_the_code: HashSet::new(),
             }),
             dial_now: Notify::new(),
             pairing_replaced: Notify::new(),
@@ -221,6 +223,14 @@ impl Network {
             }
             Outcome::Obstacle(obstacle) => Err(obstacle.made_safe_to_show()),
         }
+    }
+
+    pub fn unpair(&self, computer: ComputerId) -> io::Result<bool> {
+        let mut state = self.shared.state();
+        state.unpaired_since_the_code.insert(computer);
+        state.links.cut(computer);
+        state.places.retain(|(from, _), _| *from != computer);
+        state.trusted.forget(computer)
     }
 
     pub fn wait_to_pair(&self) {
@@ -376,11 +386,14 @@ impl Shared {
         number: u64,
     ) -> Result<ComputerName, PairingError> {
         let Meeting { other, code } = meeting;
-        let answered = self
-            .state()
-            .attempt
-            .compare(number, other.clone(), code)
-            .ok_or(PairingError::Stopped)?;
+        let answered = {
+            let mut state = self.state();
+            state.unpaired_since_the_code.remove(&proven.id);
+            state
+                .attempt
+                .compare(number, other.clone(), code)
+                .ok_or(PairingError::Stopped)?
+        };
         let (mut recv, mut send_half) = stream.into_inner();
 
         let refused_here = AtomicBool::new(false);
@@ -419,14 +432,20 @@ impl Shared {
             }
         })?;
 
-        self.state()
-            .trusted
-            .trust(Trusted {
-                id: proven.id,
-                name: other.clone(),
-                addresses: vec![address_of(proven)],
-            })
-            .map_err(PairingError::NotSaved)?;
+        {
+            let mut state = self.state();
+            if state.unpaired_since_the_code.contains(&proven.id) {
+                return Err(PairingError::Unpaired);
+            }
+            state
+                .trusted
+                .trust(Trusted {
+                    id: proven.id,
+                    name: other.clone(),
+                    addresses: vec![address_of(proven)],
+                })
+                .map_err(PairingError::NotSaved)?;
+        }
         self.dial_now.notify_one();
         Ok(other)
     }
@@ -581,6 +600,10 @@ impl Shared {
     fn link(self: &Arc<Self>, proven: Proven, dialled_by: ComputerId, run_of_the_other: Run) {
         let address = address_of(&proven);
         let mut state = self.state();
+        let was_unpaired_meanwhile = !state.trusted.contains(proven.id);
+        if was_unpaired_meanwhile {
+            return close_as_unpaired(&proven.connection);
+        }
         tokio::spawn(Arc::clone(self).answer_requests(proven.id, proven.connection.clone()));
         let link = Link {
             connection: proven.connection,

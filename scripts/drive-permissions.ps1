@@ -75,7 +75,7 @@ try {
 
         Stop-Process -InputObject $laptopApp
         $laptopApp.WaitForExit()
-        $null = Start-Laptop
+        $laptopApp = Start-Laptop
         Wait-Until 'both connected after a restart' { (Get-Connections $laptop) -eq "$desktop=True" -and (Get-Connections $desktop) -eq "$laptop=True" }
         Assert-Equal 'see,control,secure-desktop' (Get-Allowed) 'what the desktop may do after a restart'
 
@@ -84,6 +84,28 @@ try {
         Assert-Equal 'see' (Get-Allowed) 'what the desktop may do after denying two'
         $null = & $seam deny $desktop see --instance $laptop
         Assert-Equal '' (Get-Allowed) 'what the desktop may do after denying everything'
+
+        $null = Invoke-Allow $desktop $laptop @('see', 'control') $true
+        $desktopId = (& $seam computers --json --instance $laptop | ConvertFrom-Json).paired[0].id
+        $answer = (& $seam unpair $desktop --instance $laptop 2>&1) -join ' '
+        Assert-Equal 0 $LASTEXITCODE "exit code of unpairing, with answer '$answer'"
+        Assert-Equal $true ($answer.EndsWith("$desktop is not paired with this computer any more")) 'answer to unpairing'
+        $stored = Get-Item -LiteralPath "HKLM:\SOFTWARE\Seam\$laptop\Permissions\$desktopId"
+        Assert-Equal 0 $stored.ValueCount 'permissions stored for the unpaired computer'
+        Connect-Copies $desktop $laptop "127.0.0.1:$laptopPort"
+        Assert-Equal '' (Get-Allowed) 'what the desktop may do after pairing again'
+
+        $null = Invoke-Allow $desktop $laptop @('see') $true
+        Stop-Process -InputObject $laptopApp
+        $laptopApp.WaitForExit()
+        Remove-Item -LiteralPath (Join-Path $env:LOCALAPPDATA "Seam/$laptop/paired.json")
+        $null = Start-Laptop
+        Wait-Until 'laptop that forgot the desktop running' { (& $seam status --json --instance $laptop | ConvertFrom-Json).app.state -eq 'running' }
+        Assert-Equal '' (Get-Connections $laptop) 'computers paired after losing the list'
+        $null = & $seam unpair $desktopId --instance $laptop
+        Assert-Equal 0 $LASTEXITCODE 'exit code of taking away what a forgotten computer may do'
+        Connect-Copies $desktop $laptop "127.0.0.1:$laptopPort"
+        Assert-Equal '' (Get-Allowed) 'what a forgotten computer may do after pairing again'
 
         $null = Invoke-Allow $desktop $laptop @('see') $true
         & $service uninstall --instance $laptop

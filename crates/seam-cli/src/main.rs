@@ -11,6 +11,7 @@ mod pictures;
 mod real;
 mod screenshot;
 mod status;
+mod unpair;
 
 use std::process::ExitCode;
 
@@ -115,6 +116,14 @@ enum Command {
         )]
         json: bool,
     },
+    #[command(
+        about = "Remove a paired computer",
+        long_about = "Remove a paired computer and close its connection at once. If it had \
+                      permissions on this computer, an administrator then has to approve taking them \
+                      away, or it gets them back when you pair it again. The other computer keeps showing this one as not \
+                      connected, until you unpair it there too."
+    )]
+    Unpair(unpair::Subject),
 }
 
 #[tokio::main(flavor = "current_thread")]
@@ -135,6 +144,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         Command::Press(press) => control::press(&instance, press).await?,
         Command::Scroll(scroll) => control::scroll(&instance, scroll).await?,
         Command::Mcp(options) => mcp::serve(&instance, options).await?,
+        Command::Unpair(subject) => unpair::unpair(&instance, &subject).await?,
         Command::Log(wanted) => log::show(&instance, &wanted)?,
         Command::Real(real) => real::perform(&instance, real).await?,
         Command::Check {

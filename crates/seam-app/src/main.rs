@@ -215,6 +215,9 @@ async fn answer(
             network.pair_with(&computer);
             pairing_on(network)
         }
+        AppRequest::Unpair { computer } => {
+            AppReply::Unpaired(network.unpair(computer).map_err(|error| error.to_string()))
+        }
         AppRequest::AnswerPairing { code, codes_match } => {
             network.answer_pairing(&code, codes_match);
             pairing_on(network)

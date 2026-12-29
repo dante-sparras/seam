@@ -58,6 +58,9 @@ pub enum AppRequest {
     PairWith {
         computer: String,
     },
+    Unpair {
+        computer: ComputerId,
+    },
     Pairing,
     AnswerPairing {
         code: String,
@@ -98,6 +101,7 @@ pub enum AppReply {
     Computers(Vec<Computer>),
     Whereabouts(Whereabouts),
     Pairing(Pairing),
+    Unpaired(Result<bool, String>),
     Check(Result<(), Obstacle>),
     Screenshot(Result<Screenshot, Obstacle>),
     Look(Result<Seen, Obstacle>),
