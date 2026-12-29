@@ -12,6 +12,7 @@ mod permissions;
 mod pictures;
 mod real;
 mod screenshot;
+mod sharing;
 mod start;
 mod status;
 mod unpair;
@@ -133,6 +134,13 @@ enum Command {
     )]
     Layout(layout::Wanted),
     #[command(
+        about = "Turn sharing the mouse and keyboard on or off, on all computers",
+        long_about = "Turn sharing the mouse and keyboard on or off, on all computers. The mouse of \
+                      the main computer then crosses where computers touch in `seam layout`, to those \
+                      that allow it with: seam allow <main computer> share"
+    )]
+    Sharing(sharing::Wanted),
+    #[command(
         about = "Remove a paired computer",
         long_about = "Remove a paired computer and close its connection at once. If it had \
                       permissions on this computer, an administrator then has to approve taking them \
@@ -162,6 +170,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         Command::Scroll(scroll) => control::scroll(&instance, scroll).await?,
         Command::Mcp(options) => mcp::serve(&instance, options).await?,
         Command::Layout(wanted) => layout::show_or_change(&instance, wanted).await?,
+        Command::Sharing(wanted) => sharing::show_or_turn(&instance, &wanted).await?,
         Command::Unpair(subject) => unpair::unpair(&instance, &subject).await?,
         Command::Log(wanted) => log::show(&instance, &wanted)?,
         Command::Real(real) => real::perform(&instance, real).await?,

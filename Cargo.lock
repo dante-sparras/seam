@@ -1055,6 +1055,7 @@ dependencies = [
  "seam-ipc",
  "seam-net",
  "seam-screen",
+ "seam-share",
  "seam-sign",
  "seam-tray",
  "serde",
@@ -1172,6 +1173,17 @@ dependencies = [
  "windows",
  "windows-registry",
  "windows-service",
+]
+
+[[package]]
+name = "seam-share"
+version = "0.1.0"
+dependencies = [
+ "seam-core",
+ "seam-screen",
+ "serde",
+ "serde_json",
+ "windows",
 ]
 
 [[package]]

@@ -17,6 +17,8 @@ struct Version {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shared {
     version: Version,
+    #[serde(default)]
+    pub is_on: bool,
     pub layout: Layout,
 }
 
@@ -29,6 +31,7 @@ impl Shared {
                 described_again: 0,
                 described_by: by,
             },
+            is_on: false,
             layout: Layout::default(),
         }
     }
@@ -49,7 +52,10 @@ impl Shared {
     }
 
     pub fn wins_over(&self, other: &Self) -> bool {
-        let as_text = |shared: &Self| serde_json::to_string(&shared.layout).unwrap_or_default();
+        let as_text = |shared: &Self| {
+            let chosen = (shared.is_on, &shared.layout);
+            serde_json::to_string(&chosen).unwrap_or_default()
+        };
         match self.version.cmp(&other.version) {
             Ordering::Greater => true,
             Ordering::Less => false,

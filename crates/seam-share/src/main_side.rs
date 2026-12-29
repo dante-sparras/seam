@@ -1,0 +1,463 @@
+use std::collections::BTreeSet;
+
+use seam_core::{ComputerId, Layout};
+
+use crate::{
+    geometry::{beyond_the_edge, micrometers_per_pixel, middle_of_the_first_monitor},
+    wire::{Button, Spot, Stroke, ToOther, Toggles},
+};
+
+const MODIFIERS: [u16; 8] = [0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5, 0x5B, 0x5C];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Effect {
+    Send(ComputerId, ToOther),
+    PointTo { x: i32, y: i32 },
+    ReleaseHere(Stroke),
+    PressHere(Stroke),
+    HidePointer,
+    ShowPointer,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    LetPass,
+    Swallow,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Moved {
+    pub from: (i32, i32),
+    pub to: (i32, i32),
+    pub is_held_by_a_program: bool,
+    pub toggles: Toggles,
+}
+
+pub struct MainSide {
+    own: ComputerId,
+    layout: Layout,
+    ready: BTreeSet<ComputerId>,
+    is_locked: bool,
+    away_on: Option<ComputerId>,
+    held: Vec<Stroke>,
+    buttons: BTreeSet<Button>,
+    toggles: Toggles,
+}
+
+impl MainSide {
+    pub fn new(own: ComputerId) -> Self {
+        Self {
+            own,
+            layout: Layout::default(),
+            ready: BTreeSet::new(),
+            is_locked: false,
+            away_on: None,
+            held: Vec::new(),
+            buttons: BTreeSet::new(),
+            toggles: Toggles::default(),
+        }
+    }
+
+    pub fn pointer_is_on(&self) -> ComputerId {
+        self.away_on.unwrap_or(self.own)
+    }
+
+    pub fn is_away(&self) -> bool {
+        self.away_on.is_some()
+    }
+
+    pub fn arrange(&mut self, layout: Layout) -> Vec<Effect> {
+        self.layout = layout;
+        self.come_home_unless_welcome()
+    }
+
+    pub fn is_ready(&mut self, computer: ComputerId) {
+        self.ready.insert(computer);
+    }
+
+    pub fn is_gone(&mut self, computer: ComputerId) -> Vec<Effect> {
+        self.ready.remove(&computer);
+        self.come_home_unless_welcome()
+    }
+
+    pub fn everyone_is_gone(&mut self) -> Vec<Effect> {
+        self.ready.clear();
+        self.come_home_unless_welcome()
+    }
+
+    pub fn moved(&mut self, moved: Moved) -> (Verdict, Vec<Effect>) {
+        self.toggles = moved.toggles;
+        if let Some(away_on) = self.away_on {
+            let scale = micrometers_per_pixel(&self.layout, self.own, moved.from);
+            let distance = |to: i32, from: i32| (f64::from(to - from) * scale).round() as i32;
+            let step = ToOther::Move {
+                right: distance(moved.to.0, moved.from.0),
+                down: distance(moved.to.1, moved.from.1),
+            };
+            return (Verdict::Swallow, vec![Effect::Send(away_on, step)]);
+        }
+        let must_stay = self.is_locked || moved.is_held_by_a_program || !self.buttons.is_empty();
+        if must_stay {
+            return (Verdict::LetPass, Vec::new());
+        }
+        match beyond_the_edge(&self.layout, self.own, moved.to, |id| self.is_welcome(id)) {
+            Some((to, at)) => (Verdict::Swallow, self.cross(to, at)),
+            None => (Verdict::LetPass, Vec::new()),
+        }
+    }
+
+    pub fn button(&mut self, button: Button, is_down: bool) -> (Verdict, Vec<Effect>) {
+        let was_down = if is_down {
+            self.buttons.insert(button);
+            true
+        } else {
+            self.buttons.remove(&button)
+        };
+        match self.away_on {
+            Some(away_on) if was_down => (
+                Verdict::Swallow,
+                vec![Effect::Send(away_on, ToOther::Button { button, is_down })],
+            ),
+            Some(_) => (Verdict::Swallow, Vec::new()),
+            None => (Verdict::LetPass, Vec::new()),
+        }
+    }
+
+    pub fn wheel(&mut self, up: i32, right: i32) -> (Verdict, Vec<Effect>) {
+        self.away_on
+            .map_or((Verdict::LetPass, Vec::new()), |away_on| {
+                let turn = ToOther::Wheel { up, right };
+                (Verdict::Swallow, vec![Effect::Send(away_on, turn)])
+            })
+    }
+
+    pub fn key(&mut self, stroke: Stroke) -> (Verdict, Vec<Effect>) {
+        let is_same =
+            |held: &Stroke| (held.key, held.is_extended) == (stroke.key, stroke.is_extended);
+        let was_held = self.held.iter().any(is_same);
+        self.held.retain(|held| !is_same(held));
+        if stroke.is_down {
+            self.held.push(stroke.clone());
+        }
+        match self.away_on {
+            Some(away_on) if stroke.is_down || was_held => (
+                Verdict::Swallow,
+                vec![Effect::Send(away_on, ToOther::Key(stroke))],
+            ),
+            Some(_) => (Verdict::Swallow, Vec::new()),
+            None => (Verdict::LetPass, Vec::new()),
+        }
+    }
+
+    pub fn reached(&mut self, from: ComputerId, to: ComputerId, at: Spot) -> Vec<Effect> {
+        let must_stay = self.is_locked || !self.buttons.is_empty();
+        if self.away_on != Some(from) || must_stay {
+            return Vec::new();
+        }
+        if to == self.own {
+            return self.come_home((at.x, at.y));
+        }
+        if self.is_welcome(to) {
+            return self.cross(to, at);
+        }
+        Vec::new()
+    }
+
+    fn cross(&mut self, to: ComputerId, at: Spot) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        let before = self.away_on.replace(to);
+        match before {
+            Some(before) => effects.push(Effect::Send(before, ToOther::Leave)),
+            None => {
+                let releases = self
+                    .held
+                    .iter()
+                    .rev()
+                    .map(|held| Effect::ReleaseHere(up(held)));
+                effects.extend(releases);
+                effects.push(Effect::HidePointer);
+                let middle = middle_of_the_first_monitor(&self.layout, self.own);
+                effects.extend(middle.map(|(x, y)| Effect::PointTo { x, y }));
+            }
+        }
+        effects.push(Effect::Send(
+            to,
+            ToOther::Enter {
+                at,
+                toggles: self.toggles,
+            },
+        ));
+        self.held.retain(|held| MODIFIERS.contains(&held.key));
+        let held = self.held.iter().cloned();
+        effects.extend(held.map(|held| Effect::Send(to, ToOther::Key(held))));
+        effects
+    }
+
+    fn come_home(&mut self, (x, y): (i32, i32)) -> Vec<Effect> {
+        let Some(away_on) = self.away_on.take() else {
+            return Vec::new();
+        };
+        let mut effects = vec![
+            Effect::Send(away_on, ToOther::Leave),
+            Effect::ShowPointer,
+            Effect::PointTo { x, y },
+        ];
+        self.held.retain(|held| MODIFIERS.contains(&held.key));
+        effects.extend(self.held.iter().cloned().map(Effect::PressHere));
+        self.buttons.clear();
+        effects
+    }
+
+    fn come_home_unless_welcome(&mut self) -> Vec<Effect> {
+        match self.away_on {
+            Some(away_on) if !self.is_welcome(away_on) => {
+                let middle = middle_of_the_first_monitor(&self.layout, self.own);
+                self.come_home(middle.unwrap_or_default())
+            }
+            _ => Vec::new(),
+        }
+    }
+
+    fn is_welcome(&self, computer: ComputerId) -> bool {
+        let is_left_out = self
+            .layout
+            .computers
+            .get(&computer)
+            .is_none_or(|placed| placed.is_left_out);
+        self.ready.contains(&computer) && !is_left_out && self.layout.main == Some(self.own)
+    }
+}
+
+fn up(stroke: &Stroke) -> Stroke {
+    Stroke {
+        is_down: false,
+        text: None,
+        ..stroke.clone()
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use crate::geometry::tests::{DESKTOP, LAPTOP, STUDIO, desk, monitor};
+
+    const CTRL: u16 = 0xA2;
+
+    fn sharing() -> MainSide {
+        let mut main = MainSide::new(DESKTOP);
+        main.arrange(desk());
+        main.is_ready(LAPTOP);
+        main
+    }
+
+    fn to(x: i32, y: i32) -> Moved {
+        Moved {
+            from: (x - 5, y),
+            to: (x, y),
+            is_held_by_a_program: false,
+            toggles: Toggles::default(),
+        }
+    }
+
+    fn stroke(key: u16, is_down: bool) -> Stroke {
+        Stroke {
+            key,
+            scan: 1,
+            is_extended: false,
+            is_down,
+            keyboard_layout: 0x041D,
+            text: None,
+        }
+    }
+
+    fn sent(effects: &[Effect]) -> Vec<&ToOther> {
+        let sent = effects.iter().filter_map(|effect| match effect {
+            Effect::Send(_, message) => Some(message),
+            _ => None,
+        });
+        sent.collect()
+    }
+
+    fn cross(main: &mut MainSide) -> Vec<Effect> {
+        let (verdict, effects) = main.moved(to(5119, 1200));
+        assert_eq!(verdict, Verdict::Swallow);
+        effects
+    }
+
+    #[test]
+    fn at_the_edge_the_pointer_goes_to_the_other_computer() {
+        let mut main = sharing();
+        assert_eq!(main.moved(to(3000, 700)), (Verdict::LetPass, Vec::new()));
+
+        let effects = cross(&mut main);
+
+        assert_eq!(main.pointer_is_on(), LAPTOP);
+        assert!(effects.contains(&Effect::HidePointer));
+        assert!(effects.contains(&Effect::PointTo { x: 1280, y: 720 }));
+        assert!(matches!(sent(&effects)[..], [ToOther::Enter { .. }]));
+    }
+
+    #[test]
+    fn everything_the_person_does_goes_there_while_the_pointer_is_away() {
+        let mut main = sharing();
+        cross(&mut main);
+
+        let (verdict, effects) = main.moved(Moved {
+            from: (1280, 720),
+            to: (1290, 716),
+            ..to(0, 0)
+        });
+        assert_eq!(verdict, Verdict::Swallow);
+        assert_eq!(
+            sent(&effects),
+            [&ToOther::Move {
+                right: 2734,
+                down: -1094
+            }]
+        );
+        assert_eq!(main.wheel(120, 0).0, Verdict::Swallow);
+        assert_eq!(main.button(Button::Left, true).0, Verdict::Swallow);
+        assert_eq!(main.key(stroke(65, true)).0, Verdict::Swallow);
+    }
+
+    #[test]
+    fn nothing_crosses_that_should_stay() {
+        let mut dragging = sharing();
+        dragging.button(Button::Left, true);
+        assert_eq!(dragging.moved(to(5119, 1200)).0, Verdict::LetPass);
+        dragging.button(Button::Left, false);
+        assert_eq!(dragging.moved(to(5119, 1200)).0, Verdict::Swallow);
+
+        let mut playing = sharing();
+        let held = Moved {
+            is_held_by_a_program: true,
+            ..to(5119, 1200)
+        };
+        assert_eq!(playing.moved(held).0, Verdict::LetPass);
+
+        let mut alone = MainSide::new(DESKTOP);
+        alone.arrange(desk());
+        assert_eq!(alone.moved(to(5119, 1200)).0, Verdict::LetPass);
+
+        let mut left_out = desk();
+        left_out.leave_out(LAPTOP, true).unwrap();
+        let mut apart = sharing();
+        apart.arrange(left_out);
+        assert_eq!(apart.moved(to(5119, 1200)).0, Verdict::LetPass);
+
+        let mut other_main = desk();
+        other_main.choose_main(LAPTOP).unwrap();
+        let mut not_main = sharing();
+        not_main.arrange(other_main);
+        assert_eq!(not_main.moved(to(5119, 1200)).0, Verdict::LetPass);
+    }
+
+    #[test]
+    fn keys_that_are_held_while_crossing_are_never_left_down() {
+        let mut main = sharing();
+        main.key(stroke(CTRL, true));
+        main.key(stroke(65, true));
+
+        let effects = cross(&mut main);
+        let released: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::ReleaseHere(stroke) => Some(stroke.key),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(released, [65, CTRL]);
+        assert!(sent(&effects).contains(&&ToOther::Key(stroke(CTRL, true))));
+        assert!(!sent(&effects).contains(&&ToOther::Key(stroke(65, true))));
+
+        assert!(main.key(stroke(65, false)).1.is_empty());
+
+        let home = Spot {
+            monitor: 2,
+            x: 5117,
+            y: 1200,
+        };
+        let effects = main.reached(LAPTOP, DESKTOP, home);
+        assert!(effects.contains(&Effect::PressHere(stroke(CTRL, true))));
+        assert!(sent(&effects).contains(&&ToOther::Leave));
+        assert_eq!(main.key(stroke(CTRL, false)).0, Verdict::LetPass);
+    }
+
+    #[test]
+    fn it_comes_home_where_it_left_the_other_computer() {
+        let mut main = sharing();
+        cross(&mut main);
+        let home = Spot {
+            monitor: 2,
+            x: 5117,
+            y: 1000,
+        };
+
+        assert!(main.reached(STUDIO, DESKTOP, home).is_empty());
+        let effects = main.reached(LAPTOP, DESKTOP, home);
+
+        assert_eq!(main.pointer_is_on(), DESKTOP);
+        assert!(effects.contains(&Effect::ShowPointer));
+        assert!(effects.contains(&Effect::PointTo { x: 5117, y: 1000 }));
+        assert_eq!(main.key(stroke(65, true)).0, Verdict::LetPass);
+    }
+
+    #[test]
+    fn it_comes_to_the_middle_when_the_other_computer_is_lost() {
+        let mut main = sharing();
+        cross(&mut main);
+        main.button(Button::Left, true);
+
+        let effects = main.is_gone(LAPTOP);
+
+        assert_eq!(main.pointer_is_on(), DESKTOP);
+        assert!(effects.contains(&Effect::PointTo { x: 1280, y: 720 }));
+        assert_eq!(main.moved(to(5119, 1200)).0, Verdict::LetPass);
+        assert!(main.is_gone(LAPTOP).is_empty());
+    }
+
+    #[test]
+    fn it_goes_on_to_a_third_computer_without_coming_home() {
+        let mut layout = desk();
+        layout.put_in(
+            STUDIO,
+            "studio".parse().unwrap(),
+            vec![monitor(1, 0, (1920, 1080), (0, 530, 300))],
+        );
+        let mut main = sharing();
+        main.arrange(layout);
+        main.is_ready(STUDIO);
+        cross(&mut main);
+        let there = Spot {
+            monitor: 1,
+            x: 2,
+            y: 500,
+        };
+
+        let effects = main.reached(LAPTOP, STUDIO, there);
+
+        assert_eq!(main.pointer_is_on(), STUDIO);
+        assert_eq!(effects[0], Effect::Send(LAPTOP, ToOther::Leave));
+        assert!(matches!(
+            effects[1],
+            Effect::Send(STUDIO, ToOther::Enter { .. })
+        ));
+    }
+
+    #[test]
+    fn a_drag_on_the_other_computer_stays_there() {
+        let mut main = sharing();
+        cross(&mut main);
+        main.button(Button::Left, true);
+        let home = Spot {
+            monitor: 2,
+            x: 5117,
+            y: 1000,
+        };
+
+        assert!(main.reached(LAPTOP, DESKTOP, home).is_empty());
+        main.button(Button::Left, false);
+        assert!(!main.reached(LAPTOP, DESKTOP, home).is_empty());
+    }
+}

@@ -20,6 +20,7 @@ crates/
 ├── seam-control/   # background control through cua-driver
 ├── seam-sign/      # the sign on the screen and the stop hotkey
 ├── seam-tray/     # the icon in the tray and its menu
+├── seam-share/    # the shared mouse and keyboard: when it crosses, and the Windows parts
 ├── seam-input/     # the person's input told from an agent's, and real input for agents
 ├── seam-cli/       # seam.exe, what people and agents run
 ├── seam-app/       # runs as the signed-in person
@@ -33,6 +34,8 @@ crates/
 - Everything an agent does goes through `Oversight::oversee` in `crates/seam-app`, which shows, stops and logs it. Describe a new action in `log.rs` without anything the agent typed.
 - Real input goes through `RealInput::perform`, which waits for the person and stops for them. Send each click or key combination as one unit, so that nothing can stay held down.
 - Input that Seam itself sends for an agent carries `MARK_OF_AN_AGENT` from `crates/seam-input`, and work that cua-driver does runs inside `PersonWatch::an_agent_acts`. Without these, the agent would look like the person.
+- Input that crossed from the main computer carries `MARK_OF_THE_SHARED_POINTER` from `crates/seam-share`. It counts as the person, and is never captured again.
+- When the shared pointer crosses is decided in `main_side.rs` and `other_side.rs`, without Windows, and tested there. The hooks in `capture.rs` hold up all input of the computer, so do nothing slow in them.
 - Unsafe code is denied by default. Keep it in small modules that wrap Win32, such as `crates/seam-ipc/src/win32.rs`.
 - `seam allow` and `seam deny` need the installed service, and open an approval prompt on the person's screen. Run them only when the person asked for the change. The same goes for `seam unpair`, which opens that prompt when the computer had permissions.
 

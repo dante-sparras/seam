@@ -19,6 +19,7 @@ pub struct Ledger {
     counted: VecDeque<Tick>,
     agents_acting: usize,
     last_act_ended: Option<Tick>,
+    is_at_another_computer: bool,
 }
 
 impl Ledger {
@@ -29,11 +30,12 @@ impl Ledger {
             counted: VecDeque::new(),
             agents_acting: 0,
             last_act_ended: None,
+            is_at_another_computer: false,
         }
     }
 
     pub fn hear(&mut self, source: Source, now: Tick) {
-        if source == Source::Person {
+        if source == Source::Person && !self.is_at_another_computer {
             self.last_of_the_person = self.last_of_the_person.max(now);
         }
         if self.heard.back().is_none_or(|last| now >= last + 10) {
@@ -51,10 +53,14 @@ impl Ledger {
                 break;
             }
             self.counted.pop_front();
-            if !self.was_heard(input) {
+            if !self.was_heard(input) && !self.is_at_another_computer {
                 self.last_of_the_person = self.last_of_the_person.max(input);
             }
         }
+    }
+
+    pub fn is_at_another_computer(&mut self, is_away: bool) {
+        self.is_at_another_computer = is_away;
     }
 
     pub fn act_starts(&mut self) {
@@ -163,5 +169,21 @@ mod tests {
         ledger.hear(Source::Person, START);
 
         assert_eq!(idle_seconds(&ledger, START), 0);
+    }
+
+    #[test]
+    fn what_the_person_does_on_another_computer_does_not_count_here() {
+        let mut ledger = idle_since_long_ago();
+
+        ledger.is_at_another_computer(true);
+        for now in (START..START + 5_000).step_by(50) {
+            ledger.hear(Source::Person, now);
+            ledger.windows_counted(now, now);
+        }
+        assert_eq!(idle_seconds(&ledger, START + 5_000), 95);
+
+        ledger.is_at_another_computer(false);
+        ledger.hear(Source::Person, START + 6_000);
+        assert_eq!(idle_seconds(&ledger, START + 6_000), 0);
     }
 }

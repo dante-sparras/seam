@@ -60,6 +60,10 @@ pub enum AppRequest {
     },
     Layout,
     ChangeLayout(LayoutChange),
+    Sharing,
+    TurnSharing {
+        is_on: bool,
+    },
     Unpair {
         computer: ComputerId,
     },
@@ -106,10 +110,20 @@ pub enum AppReply {
     Unpaired(Result<bool, String>),
     Layout(Layout),
     LayoutChanged(Result<Layout, String>),
+    Sharing(Sharing),
+    SharingTurned(Result<Sharing, String>),
     Check(Result<(), Obstacle>),
     Screenshot(Result<Screenshot, Obstacle>),
     Look(Result<Seen, Obstacle>),
     Act(Result<Effect, Obstacle>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sharing {
+    pub is_on: bool,
+    pub main: Option<ComputerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,6 +188,7 @@ pub struct ThisComputer {
 pub struct Whereabouts {
     pub here: Presence,
     pub elsewhere: Vec<(ComputerId, Result<Presence, Obstacle>)>,
+    pub shared_pointer_is_on: Option<ComputerId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

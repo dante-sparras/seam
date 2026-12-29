@@ -34,6 +34,10 @@ impl PersonWatch {
         AgentActing(self.clone())
     }
 
+    pub fn is_at_another_computer(&self, is_away: bool) {
+        self.ledger().is_at_another_computer(is_away);
+    }
+
     fn ledger(&self) -> MutexGuard<'_, Ledger> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }

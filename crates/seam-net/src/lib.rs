@@ -11,6 +11,7 @@ mod network;
 mod pairing;
 mod remote;
 mod secure;
+mod share;
 mod trust;
 
 pub use attempt::PairingState;
@@ -20,3 +21,4 @@ pub use pairing::PairingCode;
 pub use remote::{
     Answering, LONGEST_WAIT_FOR_THE_PERSON, RemoteAnswer, RemoteReply, RemoteRequest, ThisComputer,
 };
+pub use share::{ShareReceiver, ShareSender, ShareStream};

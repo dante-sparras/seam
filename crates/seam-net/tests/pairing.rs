@@ -15,7 +15,7 @@ use seam_core::{
 };
 use seam_net::{
     Answering, Network, PairingState, RemoteAnswer, RemoteReply, RemoteRequest, Settings,
-    ThisComputer,
+    ShareStream, ThisComputer,
 };
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
@@ -42,6 +42,18 @@ impl ThisComputer for Pretend {
 
     fn presence(&self) -> Presence {
         Presence::new(Duration::from_secs(42), USUAL_IDLE_TIME)
+    }
+
+    fn pointer_is_on(&self) -> Option<ComputerId> {
+        None
+    }
+
+    fn be_shared_by(
+        &self,
+        _: ComputerId,
+        _: ShareStream,
+    ) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(async {})
     }
 
     fn agree_with(&self, theirs: Shared) -> Shared {

@@ -187,6 +187,46 @@ namespace Seam
             for (int i = keys.Length - 1; i >= 0; i--) { keybd_event(keys[i], 0, 2, IntPtr.Zero); }
         }
 
+        [DllImport("user32")] static extern int GetSystemMetrics(int index);
+        [DllImport("user32", EntryPoint = "mouse_event")] static extern void SendMouse(uint flags, int x, int y, uint data, IntPtr extra);
+
+        public static void MoveMouseTo(int x, int y)
+        {
+            const uint MoveAbsolute = 0x8001;
+            SendMouse(MoveAbsolute, (x * 65536 + 32768) / GetSystemMetrics(0), (y * 65536 + 32768) / GetSystemMetrics(1), 0, IntPtr.Zero);
+        }
+
+        public static void HoldKey(byte key, bool down)
+        {
+            keybd_event(key, 0, down ? 0u : 2u, IntPtr.Zero);
+        }
+
+        public static bool IsHeld(byte key)
+        {
+            return GetAsyncKeyState(key) < 0;
+        }
+
+        public static void PressMouse(bool down)
+        {
+            SendMouse(down ? 2u : 4u, 0, 0, 0, IntPtr.Zero);
+        }
+
+        public static string PointerPlace()
+        {
+            Point point;
+            GetCursorPos(out point);
+            return point.X + "," + point.Y;
+        }
+
+        public static double MillisecondsToFollow(int x, int y)
+        {
+            var before = PointerPlace();
+            var watch = System.Diagnostics.Stopwatch.StartNew();
+            MoveMouseTo(x, y);
+            while (PointerPlace() == before && watch.ElapsedMilliseconds < 1000) { System.Threading.Thread.SpinWait(50); }
+            return watch.Elapsed.TotalMilliseconds;
+        }
+
         public static void TouchMouse(uint mark)
         {
             const uint Move = 1;

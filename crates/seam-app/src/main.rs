@@ -5,10 +5,16 @@ mod config;
 mod console;
 mod log;
 mod oversight;
+mod sharing;
 mod sign_in;
 mod this_computer;
 
-use std::{net::SocketAddr, process::ExitCode, sync::Arc, time::Duration};
+use std::{
+    net::SocketAddr,
+    process::ExitCode,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use anyhow::Context;
 use clap::Parser;
@@ -31,7 +37,9 @@ use seam_screen::monitors_on_the_desk;
 use choices::SharedChoices;
 use config::{ConfigFile, USUAL_STOP_HOTKEY};
 use oversight::Oversight;
+use seam_share::program_that_shares_the_mouse;
 use seam_tray::{Choice, Tray};
+use sharing::Sharing;
 use sign_in::SignIn;
 use this_computer::{Overseen, SignedInComputer};
 use tokio::{
@@ -144,6 +152,7 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
     ));
     let own_id = own_id(&folder)?;
     let choices = Arc::new(SharedChoices::load(&folder, own_id, name.clone()));
+    let sharing = Arc::new(OnceLock::new());
     let network = Arc::new(Network::start(Settings {
         folder: folder.clone(),
         name,
@@ -160,10 +169,20 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
                 person: person.clone(),
                 config: config.clone(),
                 choices: Arc::clone(&choices),
+                own_id,
+                sharing: Arc::clone(&sharing),
                 real_input: Arc::new(RealInput::new(WindowsHands, person.clone())),
             },
         }),
     })?);
+    let started = Sharing::new(
+        own_id,
+        Arc::clone(&network),
+        Arc::clone(&choices),
+        person.clone(),
+    );
+    let sharing = Arc::clone(sharing.get_or_init(|| started));
+    tokio::spawn(Arc::clone(&sharing).follow_choices());
     tokio::spawn(follow_monitors(Arc::clone(&choices)));
     tokio::spawn(keep_choices_equal(
         Arc::clone(&network),
@@ -179,7 +198,7 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
         let network = Arc::clone(&answering);
         let (person, config) = (person.clone(), config.clone());
         let (oversight, sign_in) = (Arc::clone(&oversight), Arc::clone(&sign_in));
-        let choices = Arc::clone(&choices);
+        let (choices, sharing) = (Arc::clone(&choices), Arc::clone(&sharing));
         async move {
             let here = Here {
                 network: &network,
@@ -188,6 +207,7 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
                 oversight: &oversight,
                 sign_in: &sign_in,
                 choices: &choices,
+                sharing: &sharing,
             };
             answer(here, request).await
         }
@@ -307,6 +327,7 @@ struct Here<'a> {
     oversight: &'a Oversight,
     sign_in: &'a SignIn,
     choices: &'a SharedChoices,
+    sharing: &'a Sharing,
 }
 
 async fn answer(here: Here<'_>, request: AppRequest) -> Answered<AppReply> {
@@ -317,6 +338,7 @@ async fn answer(here: Here<'_>, request: AppRequest) -> Answered<AppReply> {
         oversight,
         sign_in,
         choices,
+        sharing,
     } = here;
     let reply = match request {
         AppRequest::Status => AppReply::Status(Status::of_this_process(env!("CARGO_PKG_VERSION"))),
@@ -336,7 +358,12 @@ async fn answer(here: Here<'_>, request: AppRequest) -> Answered<AppReply> {
         AppRequest::Whereabouts => {
             let elsewhere = presence_elsewhere(network).await;
             let here = person.presence(config.idle_time().unwrap_or(USUAL_IDLE_TIME));
-            AppReply::Whereabouts(Whereabouts { here, elsewhere })
+            let shared_pointer_is_on = pointer_is_on(network, choices, sharing).await;
+            AppReply::Whereabouts(Whereabouts {
+                here,
+                elsewhere,
+                shared_pointer_is_on,
+            })
         }
         AppRequest::Computers => {
             let computers = network.computers().into_iter().map(describe_computer);
@@ -421,6 +448,17 @@ async fn answer(here: Here<'_>, request: AppRequest) -> Answered<AppReply> {
             });
             AppReply::Unpaired(unpaired.map_err(|error| error.to_string()))
         }
+        AppRequest::Sharing => AppReply::Sharing(sharing_now(choices, sharing)),
+        AppRequest::TurnSharing { is_on } => {
+            let rival = is_on.then(program_that_shares_the_mouse).flatten();
+            let turned = match rival {
+                Some(rival) => Err(format!(
+                    "{rival} is running here and shares the mouse. End it first"
+                )),
+                None => choices.turn(is_on),
+            };
+            AppReply::SharingTurned(turned.map(|()| sharing_now(choices, sharing)))
+        }
         AppRequest::Layout => AppReply::Layout(choices.shown().as_ref().clone()),
         AppRequest::ChangeLayout(change) => {
             AppReply::LayoutChanged(choices.change(|layout| match change {
@@ -456,6 +494,39 @@ async fn answer(here: Here<'_>, request: AppRequest) -> Answered<AppReply> {
 
 fn pairing_on(network: &Network) -> AppReply {
     AppReply::Pairing(describe_pairing(network.pairing()))
+}
+
+fn sharing_now(choices: &SharedChoices, sharing: &Sharing) -> seam_ipc::Sharing {
+    let shared = choices.current();
+    let shared = shared.borrow();
+    seam_ipc::Sharing {
+        is_on: shared.is_on,
+        main: shared.layout.main,
+        problem: sharing.problem(),
+    }
+}
+
+async fn pointer_is_on(
+    network: &Network,
+    choices: &SharedChoices,
+    sharing: &Sharing,
+) -> Option<ComputerId> {
+    let here = sharing.pointer_is_on();
+    if here.is_some() {
+        return here;
+    }
+    let main = {
+        let shared = choices.current();
+        let shared = shared.borrow();
+        shared.layout.main.filter(|_| shared.is_on)?
+    };
+    match network.ask(main, &RemoteRequest::Pointer).await {
+        Ok(RemoteAnswer {
+            reply: RemoteReply::Pointer(pointer),
+            ..
+        }) => pointer,
+        _ => None,
+    }
 }
 
 async fn effect_of(

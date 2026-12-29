@@ -53,19 +53,23 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
 pub async fn list(app: &RunningApp) -> anyhow::Result<Listed> {
     let (name, id) = app.this_computer().await?;
     let computers = app.computers().await?;
-    let Whereabouts { here, elsewhere } = app.whereabouts().await?;
+    let Whereabouts {
+        here,
+        elsewhere,
+        shared_pointer_is_on,
+    } = app.whereabouts().await?;
     let presence_on = |id: ComputerId| {
         elsewhere
             .iter()
             .find(|(other, _)| *other == id)
             .map_or(Err(Obstacle::NoAnswer), |(_, presence)| presence.clone())
     };
-    let home = home_computer(id, here, &elsewhere);
+    let pointer = shared_pointer_is_on.or_else(|| computer_used_last(id, here, &elsewhere));
 
     let describe = |computer: Computer| {
         let presence = presence_on(computer.id);
         Paired {
-            has_shared_pointer: home.map(|home| home == computer.id),
+            has_shared_pointer: pointer.map(|pointer| pointer == computer.id),
             person: match presence {
                 Ok(presence) => Person::from(presence),
                 Err(obstacle) => Person::Unknown {
@@ -82,14 +86,14 @@ pub async fn list(app: &RunningApp) -> anyhow::Result<Listed> {
         this_computer: ThisComputer {
             id,
             name,
-            has_shared_pointer: home.map(|home| home == id),
+            has_shared_pointer: pointer.map(|pointer| pointer == id),
             person: here.into(),
         },
         paired: computers.into_iter().map(describe).collect(),
     })
 }
 
-fn home_computer(
+fn computer_used_last(
     this_computer: ComputerId,
     here: Presence,
     elsewhere: &[(ComputerId, Result<Presence, Obstacle>)],
@@ -97,12 +101,12 @@ fn home_computer(
     let known = elsewhere
         .iter()
         .filter_map(|(id, presence)| Some((*presence.as_ref().ok()?, *id)));
-    let (last, home) = match known.min() {
+    let (last, used_last) = match known.min() {
         Some((there, id)) if there.idle() + SAME_MOMENT < here.idle() => (there, id),
         _ => (here, this_computer),
     };
     let are_all_known = elsewhere.iter().all(|(_, presence)| presence.is_ok());
-    (last.is_active() || are_all_known).then_some(home)
+    (last.is_active() || are_all_known).then_some(used_last)
 }
 
 fn print(
@@ -196,28 +200,34 @@ mod tests {
     }
 
     #[test]
-    fn the_computer_used_last_is_the_home_computer() {
+    fn without_sharing_the_pointer_counts_as_where_the_person_was_last() {
         let elsewhere = [(LAPTOP, Ok(idle(60))), (TABLET, Ok(idle(600)))];
 
-        assert_eq!(home_computer(HERE, idle(3_600), &elsewhere), Some(LAPTOP));
-        assert_eq!(home_computer(HERE, idle(5), &elsewhere), Some(HERE));
+        assert_eq!(
+            computer_used_last(HERE, idle(3_600), &elsewhere),
+            Some(LAPTOP)
+        );
+        assert_eq!(computer_used_last(HERE, idle(5), &elsewhere), Some(HERE));
     }
 
     #[test]
     fn input_that_reaches_two_computers_at_once_counts_here() {
         let elsewhere = [(LAPTOP, Ok(idle(0)))];
 
-        assert_eq!(home_computer(HERE, idle(1), &elsewhere), Some(HERE));
+        assert_eq!(computer_used_last(HERE, idle(1), &elsewhere), Some(HERE));
     }
 
     #[test]
     fn with_an_unknown_computer_only_an_active_person_settles_it() {
         let elsewhere = [(LAPTOP, Ok(idle(60))), (TABLET, Err(Obstacle::NoAnswer))];
-        assert_eq!(home_computer(HERE, idle(3_600), &elsewhere), None);
-        assert_eq!(home_computer(HERE, idle(0), &elsewhere), Some(HERE));
+        assert_eq!(computer_used_last(HERE, idle(3_600), &elsewhere), None);
+        assert_eq!(computer_used_last(HERE, idle(0), &elsewhere), Some(HERE));
 
         let elsewhere = [(LAPTOP, Ok(idle(0))), (TABLET, Err(Obstacle::NoAnswer))];
-        assert_eq!(home_computer(HERE, idle(3_600), &elsewhere), Some(LAPTOP));
+        assert_eq!(
+            computer_used_last(HERE, idle(3_600), &elsewhere),
+            Some(LAPTOP)
+        );
     }
 
     #[test]

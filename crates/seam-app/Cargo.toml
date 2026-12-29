@@ -19,6 +19,7 @@ seam-input.workspace = true
 seam-ipc.workspace = true
 seam-net.workspace = true
 seam-screen.workspace = true
+seam-share.workspace = true
 seam-sign.workspace = true
 seam-tray.workspace = true
 serde.workspace = true

@@ -15,6 +15,7 @@ seam-core = { path = "crates/seam-core" }
 seam-input = { path = "crates/seam-input" }
 seam-ipc = { path = "crates/seam-ipc" }
 seam-net = { path = "crates/seam-net" }
+seam-share = { path = "crates/seam-share" }
 seam-sign = { path = "crates/seam-sign" }
 seam-tray = { path = "crates/seam-tray" }
 seam-screen = { path = "crates/seam-screen" }
