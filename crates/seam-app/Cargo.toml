@@ -13,6 +13,7 @@ workspace = true
 anyhow.workspace = true
 clap.workspace = true
 jiff.workspace = true
+seam-clipboard.workspace = true
 seam-control.workspace = true
 seam-core.workspace = true
 seam-input.workspace = true

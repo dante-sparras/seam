@@ -64,6 +64,10 @@ impl ThisComputer for Slow {
         Box::pin(async { Err(Obstacle::failed("not here")) })
     }
 
+    fn share_clipboard(&self, _: ComputerId, _: crate::ClipboardRequest) -> Answering {
+        Box::pin(std::future::ready(Err(Obstacle::NoAnswer)))
+    }
+
     fn take_screenshot(&self, _: Agent, _: Option<u32>) -> Answering {
         let Self { working, most } = self.clone();
         Box::pin(async move {

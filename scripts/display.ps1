@@ -236,6 +236,7 @@ namespace Seam
             Require(CreateProcessAsUserW(normal, program, new System.Text.StringBuilder("\"" + program + "\" " + arguments), IntPtr.Zero, IntPtr.Zero, false, NoWindow, IntPtr.Zero, null, ref startup, out started));
             return started.Id;
         }
+        [DllImport("user32")] public static extern uint GetClipboardSequenceNumber();
 
         public static void PressTogether(params byte[] keys)
         {

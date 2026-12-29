@@ -21,6 +21,7 @@ crates/
 ├── seam-control/   # background control through cua-driver
 ├── seam-sign/      # the sign on the screen and the stop hotkey
 ├── seam-tray/     # the icon in the tray and its menu
+├── seam-clipboard/ # text and pictures on the clipboard, without secrets
 ├── seam-share/    # the shared mouse and keyboard: when it crosses, and the Windows parts
 ├── seam-input/     # the person's input told from an agent's, and real input for agents
 ├── seam-cli/       # seam.exe, what people and agents run

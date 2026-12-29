@@ -44,6 +44,23 @@ function Send-ToLaptop {
     Wait-Until 'shared pointer on the laptop' { (Get-PointerComputer $desktop) -eq $laptop } -Seconds 3
 }
 
+function Send-ToDesktop {
+    Move-Mouse 300 540
+    Move-Mouse 0 540
+    Wait-Until 'shared pointer on the desktop' { (Get-PointerComputer $desktop) -eq $desktop } -Seconds 3
+    Start-Sleep -Milliseconds 300
+}
+
+function Copy-Text([string] $Text) {
+    Set-Clipboard -Value $Text
+    [Seam.Display]::GetClipboardSequenceNumber()
+}
+
+function Wait-ForCopy([uint] $Sequence, [string] $What) {
+    Wait-Until $What { [Seam.Display]::GetClipboardSequenceNumber() -ne $Sequence } -Seconds 5
+    Start-Sleep -Milliseconds 300
+}
+
 try {
     $null = New-Item -ItemType Directory -Path $folder
     $desktopFolder = Join-Path $env:LOCALAPPDATA "Seam/$desktop"
@@ -118,6 +135,45 @@ try {
         Wait-Until 'shared pointer back on the desktop' { (Get-PointerComputer $desktop) -eq $desktop } -Seconds 3
         $x = [int] [Seam.Display]::PointerPlace().Split(',')[0]
         Assert-Equal $true ($x -gt 1900) "pointer coming home at the right side: $x"
+
+        $sequence = Copy-Text "from the desktop $PID"
+        Send-ToLaptop
+        Wait-ForCopy $sequence 'text arriving on the laptop'
+        Assert-Equal "from the desktop $PID" (Get-Clipboard -Raw) 'text on the laptop'
+        $sequence = Copy-Text "from the laptop $PID"
+        Send-ToDesktop
+        Wait-ForCopy $sequence 'text coming home'
+        Assert-Equal "from the laptop $PID" (Get-Clipboard -Raw) 'text on the desktop'
+
+        $picture = [Drawing.Bitmap]::new(3, 2)
+        $picture.SetPixel(2, 1, [Drawing.Color]::FromArgb(10, 200, 30))
+        [Windows.Forms.Clipboard]::SetImage($picture)
+        $sequence = [Seam.Display]::GetClipboardSequenceNumber()
+        Send-ToLaptop
+        Wait-ForCopy $sequence 'picture arriving on the laptop'
+        Assert-Equal $true ([Windows.Forms.Clipboard]::ContainsData('PNG')) 'picture as PNG too'
+        $arrived = [Drawing.Bitmap] [Windows.Forms.Clipboard]::GetImage()
+        $color = $arrived.GetPixel(2, 1)
+        Assert-Equal '3x2 10,200,30' "$($arrived.Width)x$($arrived.Height) $($color.R),$($color.G),$($color.B)" 'picture on the laptop'
+        Send-ToDesktop
+
+        $secret = [Windows.Forms.DataObject]::new()
+        $secret.SetText('a password')
+        $secret.SetData('ExcludeClipboardContentFromMonitorProcessing', [IO.MemoryStream]::new([byte[]] @(0, 0, 0, 0)))
+        [Windows.Forms.Clipboard]::SetDataObject($secret, $true)
+        $sequence = [Seam.Display]::GetClipboardSequenceNumber()
+        Send-ToLaptop
+        Start-Sleep -Milliseconds 1500
+        Assert-Equal $sequence ([Seam.Display]::GetClipboardSequenceNumber()) 'secret staying where it is'
+        Send-ToDesktop
+
+        $null = & $seam crossing clipboard off --instance $desktop
+        $sequence = Copy-Text 'for this computer only'
+        Send-ToLaptop
+        Start-Sleep -Milliseconds 1500
+        Assert-Equal $sequence ([Seam.Display]::GetClipboardSequenceNumber()) 'clipboard staying when it is turned off'
+        Send-ToDesktop
+        $null = & $seam crossing clipboard on --instance $desktop
 
         $right, $left, $scrollLock = 0x27, 0x25, 0x91
         $null = & $seam crossing hotkey ctrl+alt+right right --instance $desktop
