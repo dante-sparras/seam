@@ -8,9 +8,9 @@ Seam shares one mouse and keyboard between several computers, and lets AI agents
 A machine that runs Seam and has been through **Pairing** with at least one other.
 _Avoid_: Screen, client, server, host, node, peer, device
 
-**Home computer**:
-The **Computer** whose physical mouse and keyboard the person is using now.
-_Avoid_: Primary, server, main computer
+**Main computer**:
+The one **Computer** that the person chose, whose physical mouse and keyboard move the **Shared pointer**. The mouse and keyboard of every other **Computer** work only on that **Computer**.
+_Avoid_: Primary, server, home computer
 
 **Pairing**:
 The one-time act of making two **Computers** trust each other by comparing a short code shown on both.
@@ -25,7 +25,7 @@ One display of a **Computer**, known by a number that starts at 1 for the primar
 _Avoid_: Screen, display
 
 **Layout**:
-The arrangement that says which **Computer** lies past each edge of another.
+The one arrangement of all **Computers**, the same on each of them, in which **Computers** touch where the **Shared pointer** can cross. A **Computer** moves in it as a whole, with its **Monitors** as Windows arranged them.
 _Avoid_: Grid, map, topology
 
 ## The person
@@ -61,11 +61,11 @@ An **Agent**'s action delivered as if from the **Computer**'s own mouse and keyb
 _Avoid_: Foreground action, hardware input
 
 **Permission**:
-What a **Computer** lets **Agents** on another **Computer** do to it: see it, control it, or reach its **Secure desktop**.
+What a **Computer** lets another **Computer** do to it: share its mouse and keyboard with it as the **Main computer**, or let its **Agents** see it, control it, or reach its **Secure desktop**.
 _Avoid_: Grant, scope, role
 
 **Stop hotkey**:
-The keys that immediately end all **Agent** control of the **Computer** they are pressed on.
+The keys that immediately end all **Agent** control of the **Computer** that has the **Shared pointer**.
 _Avoid_: Kill switch, panic key
 
 **Secure desktop**:

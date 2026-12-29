@@ -12,7 +12,7 @@ So far `seam status`, pairing, the connection between paired computers, permissi
 | Crossing, and text and image clipboard | File dragging, audio, phones |
 | Agents seeing and controlling computers | Running commands or transferring files for agents |
 | Login screen, lock screen and UAC | Signing in, or storing passwords ([0007](adr/0007-no-sign-in-feature.md)) |
-| Tray icon, config file, pairing window | A settings window |
+| A window with a tray icon, and a config file | Arranging the monitors of one computer, which Windows does |
 
 Seam uses no account, cloud service or telemetry. cua-driver sends telemetry by default, so Seam turns it off in the copy it runs.
 
@@ -20,12 +20,29 @@ Seam uses no account, cloud service or telemetry. cua-driver sends telemetry by 
 
 Sharing behaves like Synergy. Where this page is silent, match Synergy, using the [Deskflow documentation](https://github.com/deskflow/deskflow/blob/master/docs/Configuration.md) as the description of its behavior. Its code is GPL and must not be copied ([0005](adr/0005-mit-licensed-with-no-gpl-code.md)).
 
-- **Edges:** crossing happens as soon as the pointer reaches an edge with a neighbor, along the whole edge. A delay or a double tap can be set, and both are off by default.
-- **Lock:** Scroll Lock keeps the shared pointer on its current computer until pressed again.
-- **Keys:** a key arrives as the character it types on the home computer's keyboard layout. Shortcuts keep their modifiers.
-- **Clipboard:** text and images follow the shared pointer when it crosses. Sharing is on by default.
+- **Main computer:** the person chooses one computer whose mouse and keyboard are shared. The others keep their own mouse and keyboard, which work only there. When the main computer is off or away, no other one takes over by itself, but the person can choose another on any computer.
+- **Approval:** each computer asks once before the mouse and keyboard of a main computer may cross to it ([0009](adr/0009-the-shared-mouse-and-keyboard-need-their-own-permission.md)). Moving computers in the layout needs no approval.
+- **Layout:** one arrangement for all computers. It can be changed on any of them and reaches the others. When two were changed while they were not connected, the latest change wins. Computers always touch another one, without gaps or overlaps. A newly paired computer is placed to the right of the others, and the first pairing asks which computer is the main one.
+- **Left out:** a switch per computer keeps the shared pointer from crossing to it. Agents can still use it.
+- **Edges:** crossing happens as soon as the pointer reaches a part of an edge where another computer touches. A delay or a double tap can be set, and both are off by default.
+- **Lock:** Scroll Lock on the main computer keeps the shared pointer on its current computer until pressed again. Another key can be chosen. The shared pointer also never crosses while a program holds the pointer in its window, as games and 3D views do.
+- **Programs run as administrator:** the shared pointer and keyboard work in them, and can cross while one is in front. The service makes that possible, only for the person's own input.
+- **On and off:** one switch turns sharing on, and it starts off. It does not turn on while Synergy shares the mouse, and says why.
+- **Keys:** a key arrives as the character it types on the main computer's keyboard layout. Shortcuts keep their modifiers.
+- **Clipboard:** text and images follow the shared pointer when it crosses, except what a password manager marks as secret. It is part of what the person approves, is on by default, and can be turned off.
 - **Hotkeys:** hotkeys can cross to a named computer or in a direction. None is set by default.
-- **Lost connection:** a computer that stays silent for 9 seconds counts as gone. Held keys are released on both sides, and the shared pointer returns to the middle of the home computer.
+- **Lost connection:** a computer that stays silent for 9 seconds counts as gone. Held keys are released on both sides, and the shared pointer returns to the middle of the main computer.
+
+## The window
+
+Seam starts when the person signs in, sits in the tray, and keeps running when its window is closed. The window looks like a Windows 11 app and follows the person's light or dark mode and accent color. It has these pages:
+
+- **Layout:** every computer as one block that shows its monitors at their real physical size, or by resolution and scaling when a monitor does not report its size. The person drags the blocks, which snap to each other, and chooses the main computer. The switch for sharing is here and in the tray. A change applies when the block is dropped, and can be undone. Clicking a block shows the computer's name on its real monitors. Computers that are off are grey.
+- **Computers:** pair and remove computers, and see and change what each may do here. Changing that still needs an administrator and Seam's own question.
+- **Agents:** who is working now, a button that stops them here, one that stops them on all computers, and the log. Letting agents back in is done on each computer.
+- **Settings:** the crossing delay and hotkeys, sharing the clipboard, the stop hotkey, the idle time, and starting at sign-in. See [Config](#config) for where each is kept.
+
+The window is a program of its own, so that a crash in it stops neither the shared pointer nor agents. Agents that go through Seam can see the window, but never click or type in it.
 
 ## Agents
 
@@ -56,7 +73,7 @@ The CLI is the main interface, with JSON output on every command. An MCP server,
 - A refusal says which permission is missing, on which computer, and what to run there.
 - Once allowed, an agent is not asked again for each action.
 - Any program running as the signed-in user on an allowed computer can act as an agent ([0006](adr/0006-each-computer-grants-permissions-and-agent-names-prove-nothing.md)).
-- A visible sign shows while an agent is in control. The stop hotkey, Ctrl+Alt+Shift+Esc until the person changes it, ends all agents at once. They can neither look nor act until the person presses it again. Computers that may see this one still learn whether the person is active.
+- A visible sign shows while an agent is in control. The stop hotkey, Ctrl+Alt+Shift+Esc until the person changes it, ends all agents at once on the computer that has the shared pointer. They can neither look nor act until the person presses it again. Computers that may see this one still learn whether the person is active.
 - A log records each action with its agent, computer and time. It never records typed text, and agents can do nothing when it cannot be written.
 
 ## Pairing and network
@@ -69,22 +86,21 @@ A computer waits to be paired only while the person asks it to, for at most two 
 
 ## Config
 
-One TOML file, `config.toml` in `%LOCALAPPDATA%\Seam\<instance>`, reloaded when it is saved. A mistake in it is reported, not guessed around. Seam keeps comments and formatting when it changes a value itself.
+What belongs to one computer is in `config.toml` in `%LOCALAPPDATA%\Seam\<instance>`: the stop hotkey, the idle time and starting at sign-in. It is reloaded when it is saved. A mistake in it is reported, not guessed around. Seam keeps comments and formatting when it changes a value itself.
 
 ```toml
-[layout.desktop]
-right = "laptop"
-
 [agents]
 idle_seconds = 3
 ```
 
+What is the same on all computers is in a file that Seam keeps equal itself: the layout, the main computer, the crossing delay and hotkeys, and whether the clipboard is shared. It is changed in the window or by a command, not by hand.
+
 ## Milestones
 
 1. **Agents on the desktop.** Pair two computers, then list, screenshot, click and type through the CLI and MCP. The service and the app are separate from the start.
-2. **Secure desktop.** See and control the login screen, the lock screen and UAC prompts.
-3. **Sharing the mouse and keyboard.** Crossing, hotkeys and clipboard.
-4. **Replacing Synergy.** Installer, tray icon and updates, shipped through GitHub Releases with a PowerShell install script. Releases are unsigned.
+2. **Sharing the mouse and keyboard.** Crossing, hotkeys and clipboard, with the window, the tray icon and starting at sign-in.
+3. **Secure desktop.** See and control the login screen, the lock screen and UAC prompts. Until then, the shared pointer cannot use a computer that shows one of these.
+4. **Replacing Synergy.** Installer and updates, shipped through GitHub Releases with a PowerShell install script. Releases are unsigned.
 
 ## Testing
 
@@ -101,5 +117,6 @@ v1 is done when both are true:
 
 ## Open questions
 
-- What answers other computers while nobody is signed in? The connection lives in the app, which runs only while the person is signed in. Settle in milestone 2.
-- How does background control reach windows run as administrator? cua-driver cannot when it runs as a normal user. Settle in milestone 2.
+- Which toolkit draws the window? A throwaway layout page in `windows-reactor` decides it, tested across monitors at 100% and 150%, and checked for telemetry. Slint is the fallback.
+- What answers other computers while nobody is signed in? The connection lives in the app, which runs only while the person is signed in. Settle in milestone 3.
+- How does background control reach windows run as administrator? cua-driver cannot when it runs as a normal user. Settle in milestone 3.

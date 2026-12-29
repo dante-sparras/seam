@@ -15,6 +15,7 @@ This page indexes the project's knowledge.
 - [0006](adr/0006-each-computer-grants-permissions-and-agent-names-prove-nothing.md): permissions belong to the controlled computer, and an agent's name is only a label
 - [0007](adr/0007-no-sign-in-feature.md): no sign-in feature and no password handling
 - [0008](adr/0008-computers-talk-over-quic-and-are-their-keys.md): one QUIC connection between paired computers, whose keys are their identities
+- [0009](adr/0009-the-shared-mouse-and-keyboard-need-their-own-permission.md): a computer approves the shared mouse and keyboard once, apart from pairing and from agents
 
 ## Agent setup
 
