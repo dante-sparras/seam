@@ -1055,6 +1055,7 @@ dependencies = [
  "seam-ipc",
  "seam-net",
  "seam-screen",
+ "seam-share",
  "seam-sign",
  "seam-tray",
  "serde",
@@ -1134,6 +1135,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "seam-keys"
+version = "0.1.0"
+dependencies = [
+ "aws-lc-rs",
+ "rustls",
+ "seam-core",
+ "tempfile",
+]
+
+[[package]]
 name = "seam-net"
 version = "0.1.0"
 dependencies = [
@@ -1142,6 +1153,7 @@ dependencies = [
  "quinn",
  "rustls",
  "seam-core",
+ "seam-keys",
  "serde",
  "serde_json",
  "socket2",
@@ -1168,10 +1180,26 @@ dependencies = [
  "clap",
  "seam-core",
  "seam-ipc",
+ "seam-share",
  "tokio",
  "windows",
  "windows-registry",
  "windows-service",
+]
+
+[[package]]
+name = "seam-share"
+version = "0.1.0"
+dependencies = [
+ "seam-core",
+ "seam-input",
+ "seam-keys",
+ "seam-screen",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "windows",
 ]
 
 [[package]]

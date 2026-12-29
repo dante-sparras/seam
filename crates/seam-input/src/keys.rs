@@ -3,8 +3,8 @@
 use seam_core::{Key, KeyCombination, Modifier};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyboardLayout, HKL, VIRTUAL_KEY, VK_BACK, VK_CONTROL, VK_DELETE, VK_DOWN, VK_END,
-    VK_ESCAPE, VK_F1, VK_HOME, VK_INSERT, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PRIOR, VK_RETURN,
-    VK_RIGHT, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP, VkKeyScanExW,
+    VK_ESCAPE, VK_F1, VK_HOME, VK_INSERT, VK_LEFT, VK_LWIN, VK_MENU, VK_NEXT, VK_PAUSE, VK_PRIOR,
+    VK_RETURN, VK_RIGHT, VK_SCROLL, VK_SHIFT, VK_SPACE, VK_TAB, VK_UP, VkKeyScanExW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
 
@@ -37,6 +37,8 @@ pub fn in_order_of_pressing(keys: &KeyCombination) -> Result<Vec<VIRTUAL_KEY>, S
         Key::Left => VK_LEFT,
         Key::Right => VK_RIGHT,
         Key::Win => VK_LWIN,
+        Key::ScrollLock => VK_SCROLL,
+        Key::Pause => VK_PAUSE,
     };
     modifiers.sort_unstable();
     modifiers.dedup();

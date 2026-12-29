@@ -76,6 +76,8 @@ pub enum Key {
     Left,
     Right,
     Win,
+    ScrollLock,
+    Pause,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -92,6 +94,18 @@ pub enum InvalidKeys {
     Unknown(String),
     #[error("Windows does not let a program press ctrl+alt+delete")]
     SecureAttention,
+}
+
+impl KeyCombination {
+    pub fn is_same_as(&self, other: &Self) -> bool {
+        let lower = |key: Key| match key {
+            Key::Character(character) => {
+                Key::Character(character.to_lowercase().next().unwrap_or(character))
+            }
+            other => other,
+        };
+        self.modifiers == other.modifiers && lower(self.key) == lower(other.key)
+    }
 }
 
 impl fmt::Display for KeyCombination {
@@ -182,6 +196,8 @@ fn key_named(name: &str) -> Result<Key, InvalidKeys> {
         "left" => Key::Left,
         "right" => Key::Right,
         "win" => Key::Win,
+        "scrolllock" => Key::ScrollLock,
+        "pause" => Key::Pause,
         _ => {
             let number = lower.strip_prefix('f').ok_or_else(unknown)?;
             match number.parse() {

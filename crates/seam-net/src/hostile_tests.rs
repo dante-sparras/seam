@@ -11,14 +11,14 @@ use seam_core::{
     Act, Agent, ComputerId, Look, Obstacle, Permission, Permissions, Presence, RealAct, Shared,
     USUAL_IDLE_TIME,
 };
+use seam_keys::Identity;
 use tempfile::TempDir;
 use tokio::time::{Instant, sleep};
 
 use crate::{
-    Answering, Network, PairingState, RemoteRequest, Settings, ThisComputer,
+    Answering, Network, PairingState, RemoteRequest, Settings, ShareStream, ThisComputer,
     discovery::Nearby,
     frame::{receive, send},
-    identity::Identity,
     secure::{Proven, Purpose, SecureEndpoint},
 };
 
@@ -38,6 +38,14 @@ impl ThisComputer for Slow {
 
     fn presence(&self) -> Presence {
         Presence::new(Duration::ZERO, USUAL_IDLE_TIME)
+    }
+
+    fn pointer_is_on(&self) -> Option<ComputerId> {
+        None
+    }
+
+    fn be_shared_by(&self, _: ShareStream) -> std::pin::Pin<Box<dyn Future<Output = ()> + Send>> {
+        Box::pin(async {})
     }
 
     fn agree_with(&self, theirs: Shared) -> Shared {

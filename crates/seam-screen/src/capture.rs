@@ -5,14 +5,15 @@ use std::ffi::c_void;
 use seam_core::Monitor;
 use windows::{
     Win32::{
-        Foundation::{E_FAIL, LPARAM, RECT},
+        Foundation::{E_FAIL, HANDLE, LPARAM, RECT},
         Graphics::Gdi::{
             BI_RGB, BITMAPINFO, BITMAPINFOHEADER, BitBlt, CreateCompatibleDC, CreateDIBSection,
             DIB_RGB_COLORS, DeleteDC, DeleteObject, EnumDisplayMonitors, GdiFlush, GetDC,
             GetMonitorInfoW, HBITMAP, HDC, HMONITOR, MONITORINFO, ReleaseDC, SRCCOPY, SelectObject,
         },
         System::StationsAndDesktops::{
-            CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, OpenInputDesktop,
+            CloseDesktop, DESKTOP_CONTROL_FLAGS, DESKTOP_READOBJECTS, GetUserObjectInformationW,
+            OpenInputDesktop, UOI_NAME,
         },
         UI::{
             HiDpi::{
@@ -47,8 +48,19 @@ pub fn is_ordinary_desktop_shown() -> bool {
         unsafe { OpenInputDesktop(DESKTOP_CONTROL_FLAGS::default(), false, DESKTOP_READOBJECTS) };
     match shown {
         Ok(desktop) => {
+            let mut name = [0_u16; 64];
+            let named = unsafe {
+                GetUserObjectInformationW(
+                    HANDLE(desktop.0),
+                    UOI_NAME,
+                    Some(name.as_mut_ptr().cast()),
+                    size_of_val(&name) as u32,
+                    None,
+                )
+            };
             let _ = unsafe { CloseDesktop(desktop) };
-            true
+            let ordinary = "Default\0".encode_utf16();
+            named.is_ok() && ordinary.zip(name).all(|(own, found)| own == found)
         }
         Err(_) => false,
     }

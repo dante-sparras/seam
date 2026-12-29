@@ -5,7 +5,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use seam_core::{ComputerId, ComputerName, DeskMonitor, Layout, Shared, replace_file};
+use seam_core::{
+    ComputerId, ComputerName, CrossingError, CrossingSettings, DeskMonitor, Layout, Shared,
+    replace_file,
+};
 use tokio::sync::watch;
 
 const FILE: &str = "shared.json";
@@ -49,17 +52,39 @@ impl SharedChoices {
         &self,
         change: impl FnOnce(&mut Layout) -> Result<(), E>,
     ) -> Result<Layout, String> {
+        self.change_shared(|shared| change(&mut shared.layout))?;
+        Ok(self.shown().as_ref().clone())
+    }
+
+    pub fn change_crossing(
+        &self,
+        change: impl FnOnce(&mut CrossingSettings) -> Result<(), CrossingError>,
+    ) -> Result<(), String> {
+        self.change_shared(|shared| change(&mut shared.crossing))
+    }
+
+    pub fn turn(&self, is_on: bool) -> Result<(), String> {
+        self.change_shared(|shared| {
+            shared.is_on = is_on;
+            Ok::<_, String>(())
+        })
+    }
+
+    fn change_shared<E: ToString>(
+        &self,
+        change: impl FnOnce(&mut Shared) -> Result<(), E>,
+    ) -> Result<(), String> {
         let _one_change_at_a_time = self.own_monitors();
         let mut shared = self.current.borrow().clone();
-        let before = shared.layout.clone();
-        change(&mut shared.layout).map_err(|error| error.to_string())?;
-        if shared.layout != before {
+        let before = shared.clone();
+        change(&mut shared).map_err(|error| error.to_string())?;
+        if shared != before {
             shared.person_changed_it(self.own_id, now());
             self.save(&shared).map_err(|error| error.to_string())?;
             self.show(&shared);
             self.current.send_replace(shared);
         }
-        Ok(self.shown().as_ref().clone())
+        Ok(())
     }
 
     pub fn has_monitors(&self, monitors: Vec<DeskMonitor>) {

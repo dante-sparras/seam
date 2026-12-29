@@ -22,6 +22,7 @@ use tokio::{
 };
 
 use seam_core::{Agent, ComputerId, ComputerName, Obstacle, Permission, Permissions};
+use seam_keys::Identity;
 
 use crate::{
     attempt::{Attempt, PairingError, PairingState, TIME_TO_PAIR},
@@ -31,7 +32,6 @@ use crate::{
         LONGEST_FROM_A_PAIRED_COMPUTER, fits, is_short_enough, receive, receive_payload,
         receive_up_to, send, send_payload,
     },
-    identity::Identity,
     links::{Link, Links, Run, close_as_unpaired},
     pairing::{ChannelBinding, Meeting, propose, respond},
     remote::{
@@ -39,6 +39,7 @@ use crate::{
         ThisComputer,
     },
     secure::{Proven, Purpose, SecureEndpoint, prove},
+    share::ShareStream,
     trust::{Trusted, TrustedComputers},
 };
 
@@ -54,6 +55,7 @@ const TIME_TO_STATE_A_REQUEST: Duration = Duration::from_secs(5);
 const TIME_TO_TRANSFER: Duration = Duration::from_secs(120);
 const REQUESTS_AT_ONCE_FROM_ONE_COMPUTER: usize = 4;
 const PAUSE_BETWEEN_DIALS: Duration = Duration::from_secs(2);
+const SHARED_POINTER_FIRST: i32 = 10;
 const SHORTEST_PAUSE: Duration = Duration::from_millis(200);
 
 pub struct Settings {
@@ -228,6 +230,35 @@ impl Network {
                 }
             }
             Outcome::Obstacle(obstacle) => Err(obstacle.made_safe_to_show()),
+        }
+    }
+
+    pub fn link_to(&self, computer: ComputerId) -> Option<usize> {
+        let connection = self.shared.state().links.connection_to(computer)?;
+        Some(connection.stable_id())
+    }
+
+    pub async fn share_with(&self, computer: ComputerId) -> Result<ShareStream, Obstacle> {
+        let connection = self
+            .shared
+            .state()
+            .links
+            .connection_to(computer)
+            .ok_or(Obstacle::NotConnected)?;
+        let request = RemoteRequest::Share;
+        let asking = async {
+            let (mut send_half, mut recv) = connection.open_bi().await?;
+            let _ = send_half.set_priority(SHARED_POINTER_FIRST);
+            send(&mut send_half, &request).await?;
+            let outcome = receive(&mut recv).await?;
+            io::Result::Ok((send_half, recv, outcome))
+        };
+        match timeout(request.time_to_answer() + TIME_ON_THE_WAY, asking).await {
+            Ok(Ok((send_half, recv, Outcome::Reply(RemoteReply::Allowed)))) => {
+                Ok(ShareStream::new(send_half, recv))
+            }
+            Ok(Ok((_, _, Outcome::Obstacle(obstacle)))) => Err(obstacle),
+            _ => Err(Obstacle::NoAnswer),
         }
     }
 
@@ -642,6 +673,16 @@ impl Shared {
     ) -> io::Result<()> {
         let stated = receive_up_to(LONGEST_FROM_A_PAIRED_COMPUTER, &mut recv);
         let request: RemoteRequest = timeout(TIME_TO_STATE_A_REQUEST, stated).await??;
+        if request == RemoteRequest::Share {
+            let (outcome, _) = self.outcome_of(from, request).await;
+            timeout(TIME_TO_GREET, send(&mut send_half, &outcome)).await??;
+            if matches!(outcome, Outcome::Reply(_)) {
+                let _ = send_half.set_priority(SHARED_POINTER_FIRST);
+                let stream = ShareStream::new(send_half, recv);
+                self.this_computer.be_shared_by(stream).await;
+            }
+            return Ok(());
+        }
         let place = Arc::clone(
             self.state()
                 .places
@@ -691,7 +732,7 @@ impl Shared {
             computer_name: known_as,
         };
         let answering = match request {
-            RemoteRequest::Check { .. } => {
+            RemoteRequest::Check { .. } | RemoteRequest::Share => {
                 return (Outcome::Reply(RemoteReply::Allowed), Vec::new());
             }
             RemoteRequest::Agree(theirs) => {
@@ -700,6 +741,10 @@ impl Shared {
                     Outcome::Reply(RemoteReply::Agreed(Box::new(agreed))),
                     Vec::new(),
                 );
+            }
+            RemoteRequest::Pointer => {
+                let pointer = self.this_computer.pointer_is_on();
+                return (Outcome::Reply(RemoteReply::Pointer(pointer)), Vec::new());
             }
             RemoteRequest::Presence => {
                 let presence = self.this_computer.presence();

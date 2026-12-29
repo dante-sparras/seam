@@ -24,13 +24,20 @@ impl Identity {
         let file = folder.join(FILE);
         let private = match fs::read(&file) {
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
-                let created = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
-                    .map_err(|_| io::Error::other("cannot create a key"))?;
-                replace_file(&file, created.as_ref())?;
-                created.as_ref().to_vec()
+                let created = created_key()?;
+                replace_file(&file, &created)?;
+                created
             }
             found => found?,
         };
+        Self::from_private(private)
+    }
+
+    pub(crate) fn for_once() -> io::Result<Self> {
+        Self::from_private(created_key()?)
+    }
+
+    fn from_private(private: Vec<u8>) -> io::Result<Self> {
         let key = any_eddsa_type(&PrivatePkcs8KeyDer::from(private)).map_err(io::Error::other)?;
         let public = key
             .public_key()
@@ -41,6 +48,12 @@ impl Identity {
             key: Arc::new(CertifiedKey::new(vec![CertificateDer::from(public)], key)),
         })
     }
+}
+
+fn created_key() -> io::Result<Vec<u8>> {
+    let created = Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
+        .map_err(|_| io::Error::other("cannot create a key"))?;
+    Ok(created.as_ref().to_vec())
 }
 
 pub fn id_of(public_key: &[u8]) -> ComputerId {

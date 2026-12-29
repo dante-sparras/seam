@@ -24,7 +24,6 @@ The driver pairs two copies, changes the layout from both sides, also while one 
 
 ## Gotchas
 
-- Nothing crosses yet. The layout only says where it will.
 - A monitor reports its size itself. When it says nothing or nonsense, the size comes from its resolution and scaling.
 - A computer that one computer unpaired leaves the layout. While a third one is still paired with it, it comes back at the right.
 - A monitor that is off for a while moves the computers together, and they go back when it is on again. Only the person changes where they belong.

@@ -7,6 +7,7 @@ use windows_registry::{Key, LOCAL_MACHINE};
 use crate::{ComputerId, Instance};
 
 const ALLOWED: u32 = 1;
+const CAPTURE: &str = "capture";
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "&str")]
@@ -115,6 +116,15 @@ impl PermissionStore {
         Permission::ALL.into_iter().filter(is_allowed).collect()
     }
 
+    pub fn may_capture(&self) -> bool {
+        let key = self.root.key().open(&self.path);
+        key.is_ok_and(|key| key.get_u32(CAPTURE).is_ok_and(|value| value == ALLOWED))
+    }
+
+    pub fn change_capture(&self, change: Change) -> io::Result<()> {
+        change_value(&self.root.key().create(&self.path)?, change, CAPTURE)
+    }
+
     pub fn open_to_change(&self, computer: ComputerId) -> io::Result<ChangeablePermissions> {
         Ok(ChangeablePermissions(
             self.root.key().create(self.path_of(computer))?,
@@ -135,15 +145,17 @@ impl PermissionStore {
 
 impl ChangeablePermissions {
     pub fn change(&self, change: Change, permission: Permission) -> io::Result<()> {
-        match change {
-            Change::Allow => self.0.set_u32(permission.name(), ALLOWED)?,
-            Change::Deny if self.0.get_u32(permission.name()).is_ok() => {
-                self.0.remove_value(permission.name())?;
-            }
-            Change::Deny => {}
-        }
-        Ok(())
+        change_value(&self.0, change, permission.name())
     }
+}
+
+fn change_value(key: &Key, change: Change, name: &str) -> io::Result<()> {
+    match change {
+        Change::Allow => key.set_u32(name, ALLOWED)?,
+        Change::Deny if key.get_u32(name).is_ok() => key.remove_value(name)?,
+        Change::Deny => {}
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -208,6 +220,20 @@ mod tests {
             assert_eq!(store.names(LAPTOP), ["control"]);
             store.change(LAPTOP, Change::Deny, Permission::Control);
         }
+    }
+
+    #[test]
+    fn capturing_is_approved_apart_from_every_computer() {
+        let store = Emptied::new("capture");
+        store.change(LAPTOP, Change::Allow, Permission::Share);
+        assert!(!store.0.may_capture());
+
+        store.0.change_capture(Change::Allow).unwrap();
+        assert!(store.0.may_capture());
+        assert_eq!(store.names(LAPTOP), ["share"]);
+
+        store.0.change_capture(Change::Deny).unwrap();
+        assert!(!store.0.may_capture());
     }
 
     #[test]

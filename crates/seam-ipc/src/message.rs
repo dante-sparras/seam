@@ -1,8 +1,9 @@
 use std::{io, time::Duration};
 
 use seam_core::{
-    Act, AgentName, ComputerId, ComputerName, Effect, LONGEST_REQUEST, LONGEST_SHORT_REQUEST,
-    Layout, Look, Obstacle, Permission, Permissions, Presence, RealAct, Screenshot, Seen, Side,
+    Act, AgentName, ComputerId, ComputerName, CrossingSettings, Destination, Effect,
+    KeyCombination, LONGEST_REQUEST, LONGEST_SHORT_REQUEST, Layout, Look, Obstacle, Permission,
+    Permissions, Presence, RealAct, Screenshot, Seen, Side,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -60,6 +61,11 @@ pub enum AppRequest {
     },
     Layout,
     ChangeLayout(LayoutChange),
+    Sharing,
+    TurnSharing {
+        is_on: bool,
+    },
+    ChangeCrossing(CrossingChange),
     Unpair {
         computer: ComputerId,
     },
@@ -106,10 +112,38 @@ pub enum AppReply {
     Unpaired(Result<bool, String>),
     Layout(Layout),
     LayoutChanged(Result<Layout, String>),
+    Sharing(Sharing),
+    SharingTurned(Result<Sharing, String>),
     Check(Result<(), Obstacle>),
     Screenshot(Result<Screenshot, Obstacle>),
     Look(Result<Seen, Obstacle>),
     Act(Result<Effect, Obstacle>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Sharing {
+    pub is_on: bool,
+    pub is_locked: bool,
+    pub crossing: CrossingSettings,
+    pub reaches_administrator_programs: bool,
+    pub main: Option<ComputerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CrossingChange {
+    Delay {
+        milliseconds: u16,
+    },
+    DoubleTap(bool),
+    LockKey(Option<KeyCombination>),
+    Hotkey {
+        keys: KeyCombination,
+        to: Option<Destination>,
+    },
+    Clipboard(bool),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -141,12 +175,14 @@ pub enum LayoutChange {
 #[serde(rename_all = "snake_case")]
 pub enum ServiceRequest {
     Status,
+    LendHands { session: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ServiceReply {
     Status(Status),
+    Hands(Result<String, String>),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -174,6 +210,7 @@ pub struct ThisComputer {
 pub struct Whereabouts {
     pub here: Presence,
     pub elsewhere: Vec<(ComputerId, Result<Presence, Obstacle>)>,
+    pub shared_pointer_is_on: Option<ComputerId>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

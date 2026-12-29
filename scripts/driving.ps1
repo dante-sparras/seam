@@ -129,8 +129,12 @@ function Initialize-Question {
 }
 
 function Invoke-Allow([string] $Computer, [string] $Instance, [string[]] $Permissions, [bool] $SayYes) {
+    Invoke-Question (@('allow', $Computer) + $Permissions + @('--instance', $Instance)) $SayYes
+}
+
+function Invoke-Question([string[]] $Arguments, [bool] $SayYes) {
     $start = [Diagnostics.ProcessStartInfo]::new($seam)
-    foreach ($argument in @('allow', $Computer) + $Permissions + @('--instance', $Instance)) { $start.ArgumentList.Add($argument) }
+    foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
     $start.RedirectStandardOutput = $true
     $start.RedirectStandardError = $true
     $process = [Diagnostics.Process]::Start($start)
@@ -138,8 +142,8 @@ function Invoke-Allow([string] $Computer, [string] $Instance, [string[]] $Permis
 
     $deadline = [DateTime]::UtcNow.AddSeconds(15)
     do {
-        if ($process.HasExited) { throw "seam allow ended without a question: $($process.StandardError.ReadToEnd())" }
-        if ([DateTime]::UtcNow -gt $deadline) { throw 'seam allow showed no question.' }
+        if ($process.HasExited) { throw "seam ended without a question: $($process.StandardError.ReadToEnd())" }
+        if ([DateTime]::UtcNow -gt $deadline) { throw 'seam showed no question.' }
         Start-Sleep -Milliseconds 100
         $dialog = [Seam.Question]::FindWindowW('#32770', 'Seam')
     } while ($dialog -eq [IntPtr]::Zero)

@@ -6,6 +6,8 @@ use seam_core::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::share::ShareStream;
+
 pub const LONGEST_WAIT_FOR_THE_PERSON: Duration = Duration::from_secs(60);
 const TIME_FOR_THE_LONGEST_TEXT: Duration = Duration::from_secs(85);
 pub(crate) const TIME_ON_THE_WAY: Duration = Duration::from_secs(1);
@@ -18,6 +20,8 @@ pub enum RemoteRequest {
     },
     Presence,
     Agree(Box<Shared>),
+    Share,
+    Pointer,
     Screenshot {
         agent: AgentName,
         monitor: Option<u32>,
@@ -42,13 +46,19 @@ impl RemoteRequest {
         match self {
             Self::Agree(_) => None,
             Self::Check { permission } => Some(*permission),
-            Self::Presence | Self::Screenshot { .. } | Self::Look { .. } => Some(Permission::See),
+            Self::Share => Some(Permission::Share),
+            Self::Presence | Self::Pointer | Self::Screenshot { .. } | Self::Look { .. } => {
+                Some(Permission::See)
+            }
             Self::Act { .. } | Self::UseRealInput { .. } => Some(Permission::Control),
         }
     }
 
     pub(crate) fn is_short(&self) -> bool {
-        matches!(self, Self::Check { .. } | Self::Presence | Self::Agree(_))
+        matches!(
+            self,
+            Self::Check { .. } | Self::Presence | Self::Pointer | Self::Agree(_) | Self::Share
+        )
     }
 
     pub(crate) fn ends_with_its_asker(&self) -> bool {
@@ -61,7 +71,7 @@ impl RemoteRequest {
 
     pub(crate) fn time_to_answer(&self) -> Duration {
         match self {
-            Self::Check { .. } | Self::Presence | Self::Agree(_) => {
+            Self::Check { .. } | Self::Presence | Self::Pointer | Self::Agree(_) | Self::Share => {
                 LONGEST_SHORT_REQUEST - TIME_ON_THE_WAY
             }
             Self::Screenshot { .. } | Self::Look { .. } | Self::Act { .. } => {
@@ -81,6 +91,7 @@ pub enum RemoteReply {
     Allowed,
     Presence(Presence),
     Agreed(Box<Shared>),
+    Pointer(Option<ComputerId>),
     Screenshot(Screenshot),
     Seen(Seen),
     Done(Effect),
@@ -107,6 +118,8 @@ pub trait ThisComputer: Send + Sync + 'static {
     fn permissions_of(&self, other: ComputerId) -> Permissions;
     fn presence(&self) -> Presence;
     fn agree_with(&self, theirs: Shared) -> Shared;
+    fn pointer_is_on(&self) -> Option<ComputerId>;
+    fn be_shared_by(&self, stream: ShareStream) -> Pin<Box<dyn Future<Output = ()> + Send>>;
     fn take_screenshot(&self, agent: Agent, monitor: Option<u32>) -> Answering;
     fn look(&self, agent: Agent, look: Look) -> Answering;
     fn act(&self, agent: Agent, act: Act) -> Answering;

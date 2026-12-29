@@ -52,7 +52,10 @@ pub async fn show(instance: &Instance, json: bool) -> anyhow::Result<()> {
     if let Condition::NotRunning { last_failure } = &mut app {
         *last_failure = recorded_failure(&data_folder(instance)?);
     }
-    let service = condition(service, |ServiceReply::Status(status)| Some(status));
+    let service = condition(service, |reply| match reply {
+        ServiceReply::Status(status) => Some(status),
+        ServiceReply::Hands(_) => None,
+    });
     let report = Report {
         instance: instance.to_string(),
         this_computer,

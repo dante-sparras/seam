@@ -1,4 +1,9 @@
-use std::{future::ready, sync::Arc, time::Duration};
+use std::{
+    future::ready,
+    pin::Pin,
+    sync::{Arc, OnceLock},
+    time::Duration,
+};
 
 use seam_control::BackgroundControl;
 use seam_core::{
@@ -6,10 +11,14 @@ use seam_core::{
     Presence, RealAct, Screenshot, Shared, USUAL_IDLE_TIME,
 };
 use seam_input::{PersonWatch, RealInput, Rules, Trouble, WindowsHands};
-use seam_net::{Answering, RemoteAnswer, RemoteReply, ThisComputer};
+use seam_net::{Answering, RemoteAnswer, RemoteReply, ShareStream, ThisComputer};
 use seam_screen::{Picture, take_picture};
 
-use crate::{choices::SharedChoices, config::ConfigFile, log::Action, oversight::Oversight};
+use crate::{
+    choices::SharedChoices, config::ConfigFile, log::Action, oversight::Oversight, sharing::Sharing,
+};
+
+type BeingShared = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 pub struct SignedInComputer {
     pub permissions: Arc<PermissionStore>,
@@ -18,6 +27,7 @@ pub struct SignedInComputer {
     pub config: ConfigFile,
     pub real_input: Arc<RealInput<WindowsHands, PersonWatch>>,
     pub choices: Arc<SharedChoices>,
+    pub sharing: Arc<OnceLock<Arc<Sharing>>>,
 }
 
 impl ThisComputer for SignedInComputer {
@@ -32,6 +42,19 @@ impl ThisComputer for SignedInComputer {
 
     fn agree_with(&self, theirs: Shared) -> Shared {
         self.choices.agree_with(theirs)
+    }
+
+    fn pointer_is_on(&self) -> Option<ComputerId> {
+        self.sharing.get()?.pointer_is_on()
+    }
+
+    fn be_shared_by(&self, stream: ShareStream) -> BeingShared {
+        let sharing = self.sharing.get().cloned();
+        Box::pin(async move {
+            if let Some(sharing) = sharing {
+                sharing.be_shared_by(stream).await;
+            }
+        })
     }
 
     fn look(&self, agent: Agent, look: Look) -> Answering {
@@ -114,6 +137,14 @@ impl ThisComputer for Overseen {
 
     fn agree_with(&self, theirs: Shared) -> Shared {
         self.computer.agree_with(theirs)
+    }
+
+    fn pointer_is_on(&self) -> Option<ComputerId> {
+        self.computer.pointer_is_on()
+    }
+
+    fn be_shared_by(&self, stream: ShareStream) -> BeingShared {
+        self.computer.be_shared_by(stream)
     }
 
     fn take_screenshot(&self, agent: Agent, monitor: Option<u32>) -> Answering {
