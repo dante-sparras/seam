@@ -11,7 +11,7 @@ use std::{
 
 use seam_core::{
     Act, Agent, AgentName, ComputerId, Effect, Field, Look, Monitor, Obstacle, Permission,
-    Permissions, Presence, RealAct, Screenshot, Seen, USUAL_IDLE_TIME,
+    Permissions, Presence, RealAct, Screenshot, Seen, Shared, USUAL_IDLE_TIME,
 };
 use seam_net::{
     Answering, Network, PairingState, RemoteAnswer, RemoteReply, RemoteRequest, Settings,
@@ -42,6 +42,10 @@ impl ThisComputer for Pretend {
 
     fn presence(&self) -> Presence {
         Presence::new(Duration::from_secs(42), USUAL_IDLE_TIME)
+    }
+
+    fn agree_with(&self, theirs: Shared) -> Shared {
+        theirs
     }
 
     fn look(&self, agent: Agent, look: Look) -> Answering {

@@ -42,7 +42,10 @@ fn question(computer: ComputerId, name: &ComputerName, permissions: &[Permission
         .iter()
         .map(|permission| format!("\n    •  {}", deed(*permission)))
         .collect();
-    let warning = if permissions.contains(&Permission::Control) && approves_silently() {
+    let gives_the_keyboard = [Permission::Control, Permission::Share]
+        .iter()
+        .any(|permission| permissions.contains(permission));
+    let warning = if gives_the_keyboard && approves_silently() {
         "\n\nWarning: Windows on this computer gives programs administrator rights without asking. \
          Whoever controls it can therefore change anything on it, also these permissions."
     } else {
@@ -61,6 +64,9 @@ fn deed(permission: Permission) -> &'static str {
         Permission::See => "See the screen",
         Permission::Control => "Use the mouse and keyboard",
         Permission::SecureDesktop => "Use the login screen and administrator prompts",
+        Permission::Share => {
+            "Let its mouse and keyboard cross to this one, and share the clipboard"
+        }
     }
 }
 

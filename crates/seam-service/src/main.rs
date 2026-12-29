@@ -21,6 +21,10 @@ struct Arguments {
 enum Command {
     #[command(about = "Install and start the service. Needs an administrator")]
     Install,
+    #[command(
+        about = "Replace the installed service with this program, and keep all permissions. Needs an administrator"
+    )]
+    Update,
     #[command(about = "Stop and remove the service. Needs an administrator")]
     Uninstall,
     #[command(about = "Run in this terminal as the current user, for development")]
@@ -54,6 +58,7 @@ fn main() -> anyhow::Result<()> {
     let instance = arguments.instance;
     match arguments.command {
         Command::Install => registration::install(&instance),
+        Command::Update => registration::update(&instance),
         Command::Uninstall => registration::uninstall(&instance),
         Command::Console => run_until(&instance, std::future::pending(), || Ok(())),
         Command::Allow { subject, name } => {

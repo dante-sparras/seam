@@ -14,22 +14,24 @@ pub enum Permission {
     See,
     Control,
     SecureDesktop,
+    Share,
 }
 
 pub type Permissions = BTreeSet<Permission>;
 
 #[derive(Debug, Error, PartialEq, Eq)]
-#[error("a permission is see, control or secure-desktop")]
+#[error("a permission is see, control, secure-desktop or share")]
 pub struct UnknownPermission;
 
 impl Permission {
-    pub const ALL: [Self; 3] = [Self::See, Self::Control, Self::SecureDesktop];
+    pub const ALL: [Self; 4] = [Self::See, Self::Control, Self::SecureDesktop, Self::Share];
 
     pub const fn name(self) -> &'static str {
         match self {
             Self::See => "see",
             Self::Control => "control",
             Self::SecureDesktop => "secure-desktop",
+            Self::Share => "share",
         }
     }
 }

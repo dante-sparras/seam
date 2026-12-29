@@ -1,5 +1,6 @@
 #![cfg_attr(not(test), windows_subsystem = "windows")]
 
+mod choices;
 mod config;
 mod console;
 mod log;
@@ -18,14 +19,16 @@ use seam_core::{
 };
 use seam_input::{PersonWatch, RealInput, WindowsHands};
 use seam_ipc::{
-    Answered, AppReply, AppRequest, Computer, Endpoint, Listener, Pairing, Status, ThisComputer,
-    Whereabouts, current_account,
+    Answered, AppReply, AppRequest, Computer, Endpoint, LayoutChange, Listener, Pairing, Status,
+    ThisComputer, Whereabouts, current_account,
 };
 use seam_net::{
     DEFAULT_PORT, Network, PairedComputer, PairingState, RemoteAnswer, RemoteReply, RemoteRequest,
-    Settings,
+    Settings, own_id,
 };
+use seam_screen::monitors_on_the_desk;
 
+use choices::SharedChoices;
 use config::{ConfigFile, USUAL_STOP_HOTKEY};
 use oversight::Oversight;
 use seam_tray::{Choice, Tray};
@@ -34,6 +37,8 @@ use this_computer::{Overseen, SignedInComputer};
 use tokio::{sync::Notify, task::JoinSet, time::sleep};
 
 const PAUSE_BETWEEN_READS_OF_THE_CONFIG: Duration = Duration::from_secs(2);
+const PAUSE_BETWEEN_LOOKS_AT_THE_MONITORS: Duration = Duration::from_secs(2);
+const LONGEST_TIME_WITHOUT_AGREEING: Duration = Duration::from_secs(30);
 const PATIENCE_WITH_CUA_DRIVER: Duration = Duration::from_secs(12);
 
 #[derive(Parser)]
@@ -132,6 +137,8 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
         Arc::clone(&oversight),
         Arc::clone(&sign_in),
     ));
+    let own_id = own_id(&folder)?;
+    let choices = Arc::new(SharedChoices::load(&folder, own_id, name.clone()));
     let network = Arc::new(Network::start(Settings {
         folder: folder.clone(),
         name,
@@ -147,10 +154,16 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
                 })),
                 person: person.clone(),
                 config: config.clone(),
+                choices: Arc::clone(&choices),
                 real_input: Arc::new(RealInput::new(WindowsHands, person.clone())),
             },
         }),
     })?);
+    tokio::spawn(follow_monitors(Arc::clone(&choices)));
+    tokio::spawn(keep_choices_equal(
+        Arc::clone(&network),
+        Arc::clone(&choices),
+    ));
     let quit = Arc::new(Notify::new());
     let tray = (instance.is_default() || tray_icon)
         .then(|| show_in_tray(&instance, &oversight, &quit))
@@ -161,7 +174,18 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
         let network = Arc::clone(&answering);
         let (person, config) = (person.clone(), config.clone());
         let (oversight, sign_in) = (Arc::clone(&oversight), Arc::clone(&sign_in));
-        async move { answer(&network, &person, &config, &oversight, &sign_in, request).await }
+        let choices = Arc::clone(&choices);
+        async move {
+            let here = Here {
+                network: &network,
+                person: &person,
+                config: &config,
+                oversight: &oversight,
+                sign_in: &sign_in,
+                choices: &choices,
+            };
+            answer(here, request).await
+        }
     });
     tokio::select! {
         ended = serving => ended?,
@@ -210,6 +234,49 @@ fn show_in_tray(
     Ok(tray)
 }
 
+async fn follow_monitors(choices: Arc<SharedChoices>) {
+    loop {
+        if let Ok(monitors) = monitors_on_the_desk() {
+            choices.has_monitors(monitors);
+        }
+        sleep(PAUSE_BETWEEN_LOOKS_AT_THE_MONITORS).await;
+    }
+}
+
+async fn keep_choices_equal(network: Arc<Network>, choices: Arc<SharedChoices>) {
+    let (mut changes, mut links) = (choices.current(), network.links_made());
+    loop {
+        let ours = changes.borrow_and_update().clone();
+        links.borrow_and_update();
+        let mut talks = JoinSet::new();
+        for computer in network
+            .computers()
+            .into_iter()
+            .filter(|each| each.connected)
+        {
+            let (network, ours) = (Arc::clone(&network), ours.clone());
+            talks.spawn(async move {
+                let request = RemoteRequest::Agree(Box::new(ours));
+                network.ask(computer.id, &request).await
+            });
+        }
+        while let Some(answer) = talks.join_next().await {
+            if let Ok(Ok(RemoteAnswer {
+                reply: RemoteReply::Agreed(theirs),
+                ..
+            })) = answer
+            {
+                choices.agree_with(*theirs);
+            }
+        }
+        tokio::select! {
+            _ = changes.changed() => {}
+            _ = links.changed() => {}
+            () = sleep(LONGEST_TIME_WITHOUT_AGREEING) => {}
+        }
+    }
+}
+
 async fn follow_config(config: ConfigFile, oversight: Arc<Oversight>, sign_in: Arc<SignIn>) {
     loop {
         match config.read() {
@@ -228,14 +295,24 @@ async fn follow_config(config: ConfigFile, oversight: Arc<Oversight>, sign_in: A
     }
 }
 
-async fn answer(
-    network: &Arc<Network>,
-    person: &PersonWatch,
-    config: &ConfigFile,
-    oversight: &Oversight,
-    sign_in: &SignIn,
-    request: AppRequest,
-) -> Answered<AppReply> {
+struct Here<'a> {
+    network: &'a Arc<Network>,
+    person: &'a PersonWatch,
+    config: &'a ConfigFile,
+    oversight: &'a Oversight,
+    sign_in: &'a SignIn,
+    choices: &'a SharedChoices,
+}
+
+async fn answer(here: Here<'_>, request: AppRequest) -> Answered<AppReply> {
+    let Here {
+        network,
+        person,
+        config,
+        oversight,
+        sign_in,
+        choices,
+    } = here;
     let reply = match request {
         AppRequest::Status => AppReply::Status(Status::of_this_process(env!("CARGO_PKG_VERSION"))),
         AppRequest::ThisComputer => {
@@ -332,7 +409,32 @@ async fn answer(
             pairing_on(network)
         }
         AppRequest::Unpair { computer } => {
-            AppReply::Unpaired(network.unpair(computer).map_err(|error| error.to_string()))
+            let unpaired = network.unpair(computer);
+            let _ = choices.change(|layout| {
+                layout.take_out(computer);
+                Ok::<_, String>(())
+            });
+            AppReply::Unpaired(unpaired.map_err(|error| error.to_string()))
+        }
+        AppRequest::Layout => AppReply::Layout(choices.layout()),
+        AppRequest::ChangeLayout(change) => {
+            AppReply::LayoutChanged(choices.change(|layout| match change {
+                LayoutChange::ChooseMain { computer } => layout.choose_main(computer),
+                LayoutChange::LeaveOut {
+                    computer,
+                    is_left_out,
+                } => layout.leave_out(computer, is_left_out),
+                LayoutChange::MoveTo {
+                    computer,
+                    left,
+                    top,
+                } => layout.move_to(computer, left, top),
+                LayoutChange::MoveBeside {
+                    computer,
+                    side,
+                    other,
+                } => layout.move_beside(computer, side, other),
+            }))
         }
         AppRequest::AnswerPairing { code, codes_match } => {
             network.answer_pairing(&code, codes_match);

@@ -17,6 +17,7 @@ use windows::{
         UI::{
             HiDpi::{
                 DPI_AWARENESS_CONTEXT, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+                GetDpiForMonitor, MDT_EFFECTIVE_DPI, MDT_RAW_DPI, MONITOR_DPI_TYPE,
                 SetThreadDpiAwarenessContext,
             },
             WindowsAndMessaging::MONITORINFOF_PRIMARY,
@@ -53,7 +54,20 @@ pub fn is_ordinary_desktop_shown() -> bool {
     }
 }
 
+pub struct Found {
+    pub monitor: Monitor,
+    pub reported_pixels_per_inch: Option<f64>,
+    pub scaled_pixels_per_inch: f64,
+}
+
 pub fn unnumbered_monitors() -> windows::core::Result<Vec<Monitor>> {
+    Ok(found_monitors()?
+        .into_iter()
+        .map(|found| found.monitor)
+        .collect())
+}
+
+pub fn found_monitors() -> windows::core::Result<Vec<Found>> {
     let mut handles: Vec<HMONITOR> = Vec::new();
     let found = LPARAM(&raw mut handles as isize);
     unsafe { EnumDisplayMonitors(None, None, Some(remember_monitor), found) }.ok()?;
@@ -71,16 +85,27 @@ pub fn unnumbered_monitors() -> windows::core::Result<Vec<Monitor>> {
             right,
             bottom,
         } = info.rcMonitor;
-        monitors.push(Monitor {
+        let monitor = Monitor {
             number: 0,
             left,
             top,
             width: left.abs_diff(right),
             height: top.abs_diff(bottom),
             is_primary: info.dwFlags & MONITORINFOF_PRIMARY != 0,
+        };
+        monitors.push(Found {
+            monitor,
+            reported_pixels_per_inch: pixels_per_inch(handle, MDT_RAW_DPI),
+            scaled_pixels_per_inch: pixels_per_inch(handle, MDT_EFFECTIVE_DPI).unwrap_or(96.0),
         });
     }
     Ok(monitors)
+}
+
+fn pixels_per_inch(monitor: HMONITOR, kind: MONITOR_DPI_TYPE) -> Option<f64> {
+    let (mut across, mut down) = (0, 0);
+    unsafe { GetDpiForMonitor(monitor, kind, &mut across, &mut down) }.ok()?;
+    (across > 0).then(|| f64::from(across))
 }
 
 unsafe extern "system" fn remember_monitor(

@@ -13,7 +13,7 @@ use seam_core::{
 use windows::Win32::Foundation::ERROR_SERVICE_DOES_NOT_EXIST;
 use windows_service::{
     service::{
-        ServiceAccess, ServiceErrorControl, ServiceInfo, ServiceStartType, ServiceState,
+        Service, ServiceAccess, ServiceErrorControl, ServiceInfo, ServiceStartType, ServiceState,
         ServiceType,
     },
     service_manager::{ServiceManager, ServiceManagerAccess},
@@ -76,6 +76,10 @@ fn copy_and_register(
     };
     let access = ServiceAccess::START | ServiceAccess::QUERY_STATUS;
     let service = manager.create_service(&info, access)?;
+    start(&service, folder)
+}
+
+fn start(service: &Service, folder: &Path) -> anyhow::Result<()> {
     service.start::<&str>(&[])?;
     wait_until(|| match service.query_status()?.current_state {
         ServiceState::Running => Ok(true),
@@ -85,6 +89,28 @@ fn copy_and_register(
         ),
         _ => Ok(false),
     })
+}
+
+pub fn update(instance: &Instance) -> anyhow::Result<()> {
+    let folder = folder_only_administrators_can_change(instance)?;
+    if std::env::current_exe()?.starts_with(&folder) {
+        bail!("the installed copy cannot replace itself. Run the new copy of {SERVICE_PROGRAM}");
+    }
+    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
+    let name = service_name(instance);
+    let access = ServiceAccess::STOP | ServiceAccess::START | ServiceAccess::QUERY_STATUS;
+    let service = manager.open_service(&name, access).with_context(|| {
+        format!("cannot update {name}. Is it installed, and are you an administrator?")
+    })?;
+    if service.query_status()?.current_state != ServiceState::Stopped {
+        service.stop()?;
+        wait_until(|| Ok(service.query_status()?.current_state == ServiceState::Stopped))?;
+    }
+    let program = folder.join(SERVICE_PROGRAM);
+    let new = std::env::current_exe()?;
+    let replaced = wait_until(|| Ok(fs::copy(&new, &program).is_ok()));
+    start(&service, &folder)?;
+    replaced.with_context(|| format!("cannot replace {}", program.display()))
 }
 
 pub fn uninstall(instance: &Instance) -> anyhow::Result<()> {

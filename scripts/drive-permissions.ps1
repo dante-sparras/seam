@@ -11,7 +11,7 @@ $desktop = "drive-$PID-desktop"
 $laptop = "drive-$PID-laptop"
 $copies = @($desktop, $laptop)
 $laptopPort = Get-FreePort
-$permissions = @('see', 'control', 'secure-desktop')
+$permissions = @('see', 'control', 'secure-desktop', 'share')
 function Test-Permission([string] $Permission) {
     $output = & $seam check $laptop $Permission --json --instance $desktop
     $code = $LASTEXITCODE
@@ -37,7 +37,7 @@ try {
     Connect-Copies $desktop $laptop "127.0.0.1:$laptopPort"
 
     Assert-Equal '' (Get-Allowed) 'what the desktop may do after pairing'
-    $deeds = @{ 'see' = 'see it'; 'control' = 'control it'; 'secure-desktop' = 'use its login screen and approval prompts' }
+    $deeds = @{ 'see' = 'see it'; 'control' = 'control it'; 'secure-desktop' = 'use its login screen and approval prompts'; 'share' = 'share its mouse, keyboard and clipboard with it' }
     foreach ($permission in $permissions) {
         $refusal = (& $seam check $laptop $permission --instance $desktop 2>&1) -join ' '
         Assert-Equal "$laptop does not let this computer $($deeds[$permission]). To allow it, run this on ${laptop}: seam allow `"$desktop`" $permission" $refusal "refusal of $permission"
@@ -78,6 +78,16 @@ try {
         $laptopApp = Start-Laptop
         Wait-Until 'both connected after a restart' { (Get-Connections $laptop) -eq "$desktop=True" -and (Get-Connections $desktop) -eq "$laptop=True" }
         Assert-Equal 'see,control,secure-desktop' (Get-Allowed) 'what the desktop may do after a restart'
+
+        & $service update --instance $laptop
+        Assert-Equal 0 $LASTEXITCODE 'exit code of updating the service'
+        Assert-Equal 'running' (& $seam status --json --instance $laptop | ConvertFrom-Json).service.state 'service after the update'
+        Assert-Equal 'see,control,secure-desktop' (Get-Allowed) 'what the desktop may do after updating the service'
+
+        $answer = Invoke-Allow $desktop $laptop @('share') $true
+        Assert-Equal $true $answer.Question.Contains('share the clipboard') 'question naming the clipboard'
+        Assert-Equal 'see,control,secure-desktop,share' (Get-Allowed) 'what the desktop may do after sharing'
+        $null = & $seam deny $desktop share --instance $laptop
 
         $left = & $seam deny $desktop control secure-desktop --json --instance $laptop | ConvertFrom-Json
         Assert-Equal 'see' ($left.may -join ',') 'permissions left after denying two'

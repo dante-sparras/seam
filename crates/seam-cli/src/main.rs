@@ -3,6 +3,7 @@ mod computers;
 mod control;
 mod detached;
 mod elevation;
+mod layout;
 mod log;
 mod mcp;
 mod obstacle;
@@ -65,7 +66,7 @@ enum Command {
     Check {
         #[arg(help = "The paired computer's name")]
         computer: String,
-        #[arg(help = "see, control or secure-desktop")]
+        #[arg(help = "see, control, secure-desktop or share")]
         permission: Permission,
         #[arg(long, help = "Print JSON")]
         json: bool,
@@ -125,6 +126,13 @@ enum Command {
         json: bool,
     },
     #[command(
+        about = "Show how the computers stand, or move them and choose the main one",
+        long_about = "Show how the computers stand on the desk, and where the shared pointer can \
+                      cross. The layout is the same on all of them, so a change on one reaches the \
+                      others."
+    )]
+    Layout(layout::Wanted),
+    #[command(
         about = "Remove a paired computer",
         long_about = "Remove a paired computer and close its connection at once. If it had \
                       permissions on this computer, an administrator then has to approve taking them \
@@ -153,6 +161,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         Command::Press(press) => control::press(&instance, press).await?,
         Command::Scroll(scroll) => control::scroll(&instance, scroll).await?,
         Command::Mcp(options) => mcp::serve(&instance, options).await?,
+        Command::Layout(wanted) => layout::show_or_change(&instance, wanted).await?,
         Command::Unpair(subject) => unpair::unpair(&instance, &subject).await?,
         Command::Log(wanted) => log::show(&instance, &wanted)?,
         Command::Real(real) => real::perform(&instance, real).await?,
