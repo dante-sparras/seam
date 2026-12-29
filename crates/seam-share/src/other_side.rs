@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 
-use seam_core::{ComputerId, Layout};
+use seam_core::{ComputerId, CrossingSettings, Layout};
 
 use crate::{
+    gate::Gate,
     geometry::{Edges, beyond_the_edge, micrometers_per_pixel},
     wire::{Button, Stroke, ToMain, ToOther, Toggles},
 };
@@ -23,6 +24,7 @@ pub enum Act {
 pub struct Pointer {
     pub at: (i32, i32),
     pub is_held_by_a_program: bool,
+    pub now: u64,
 }
 
 pub struct OtherSide {
@@ -32,6 +34,7 @@ pub struct OtherSide {
     rest: (f64, f64),
     held: Vec<Stroke>,
     buttons: BTreeSet<Button>,
+    gate: Gate,
 }
 
 impl OtherSide {
@@ -43,7 +46,12 @@ impl OtherSide {
             rest: (0.0, 0.0),
             held: Vec::new(),
             buttons: BTreeSet::new(),
+            gate: Gate::default(),
         }
+    }
+
+    pub fn follow(&mut self, settings: &CrossingSettings) {
+        self.gate.follow(settings);
     }
 
     pub fn receive(&mut self, message: ToOther, layout: &Layout, pointer: Pointer) -> Vec<Act> {
@@ -124,14 +132,17 @@ impl OtherSide {
         };
         let (x, y) = self.kept_on_a_monitor(layout, to);
         let mut acts = vec![Act::PointTo { x, y }];
-        if self.buttons.is_empty()
-            && let Some((next, at)) = beyond_the_edge(layout, self.own, to, is_in)
-        {
-            acts.push(Act::Tell(ToMain::Reached {
-                visit: self.visit,
-                to: next,
-                at,
-            }));
+        match beyond_the_edge(layout, self.own, to, is_in) {
+            Some((next, at)) if self.buttons.is_empty() => {
+                if self.gate.opens(pointer.now) {
+                    acts.push(Act::Tell(ToMain::Reached {
+                        visit: self.visit,
+                        to: next,
+                        at,
+                    }));
+                }
+            }
+            _ => self.gate.leaves_the_edge(),
         }
         acts
     }
@@ -166,6 +177,7 @@ mod tests {
         Pointer {
             at: (x, y),
             is_held_by_a_program: false,
+            now: 1_000,
         }
     }
 
@@ -249,6 +261,7 @@ mod tests {
         let held = Pointer {
             at: (5, 800),
             is_held_by_a_program: true,
+            now: 1_000,
         };
         assert_eq!(
             laptop.receive(step(), &desk(), held),

@@ -37,7 +37,8 @@ use crate::{
     main_side::{Effect, MainSide, Moved, Verdict},
     windows_input::{
         MARK_OF_THE_SHARED_POINTER, is_down, is_window_in_front_out_of_reach, keyboard_of,
-        layout_in_front, move_pointer_here, pointer, press_here, release_here, stay_awake, toggles,
+        layout_in_front, move_pointer_here, now, pointer, press_here, release_here, stay_awake,
+        toggles,
     },
     wire::{Button, Stroke, ToOther},
 };
@@ -51,7 +52,7 @@ const BLIND: i32 = 64;
 const CONTROL_THAT_WINDOWS_ADDS_TO_ALTGR: u32 = 0x21D;
 
 type Send = Box<dyn Fn(ComputerId, ToOther) + std::marker::Send>;
-type Away = Box<dyn Fn(bool) + std::marker::Send>;
+type Tell = Box<dyn Fn(bool) + std::marker::Send>;
 
 enum Order {
     Perform(Vec<Effect>),
@@ -67,7 +68,8 @@ pub struct Capture {
 struct Hooked {
     main: Arc<Mutex<MainSide>>,
     send: Send,
-    away: Away,
+    away: Tell,
+    locked: Tell,
     blind: HWND,
     keys: [u8; 256],
     was_used: Cell<bool>,
@@ -105,6 +107,7 @@ impl Capture {
         main: Arc<Mutex<MainSide>>,
         send: impl Fn(ComputerId, ToOther) + std::marker::Send + 'static,
         away: impl Fn(bool) + std::marker::Send + 'static,
+        locked: impl Fn(bool) + std::marker::Send + 'static,
     ) -> io::Result<Self> {
         let (orders, arriving) = mpsc::channel();
         let (started, is_started) = mpsc::channel();
@@ -118,6 +121,7 @@ impl Capture {
                             main,
                             send: Box::new(send),
                             away: Box::new(away),
+                            locked: Box::new(locked),
                             blind,
                             keys: [0; 256],
                             was_used: Cell::new(false),
@@ -239,6 +243,7 @@ impl Hooked {
                 }
                 Effect::ReleaseHere(stroke) => release_here(&stroke),
                 Effect::HidePointer => (self.away)(true),
+                Effect::Locked(is_locked) => (self.locked)(is_locked),
                 Effect::ShowPointer => {
                     (self.away)(false);
                     let _ = unsafe { ShowWindow(self.blind, SW_HIDE) };
@@ -315,6 +320,7 @@ impl Hooked {
                 && (is_window_in_front_out_of_reach()
                     || pointer().is_none_or(|pointer| pointer.is_held_by_a_program)),
             toggles: toggles(),
+            now: now(),
         };
         self.act_on(|main| main.moved(moved))
     }

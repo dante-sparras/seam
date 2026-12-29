@@ -1,8 +1,9 @@
 use std::collections::BTreeSet;
 
-use seam_core::{ComputerId, Layout};
+use seam_core::{ComputerId, CrossingSettings, Destination, KeyCombination, Layout};
 
 use crate::{
+    gate::Gate,
     geometry::{beyond_the_edge, micrometers_per_pixel, middle_of_the_first_monitor},
     wire::{Button, Spot, Stroke, ToOther, Toggles},
 };
@@ -17,6 +18,7 @@ pub enum Effect {
     PressHere(Stroke),
     HidePointer,
     ShowPointer,
+    Locked(bool),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -31,6 +33,16 @@ pub struct Moved {
     pub to: (i32, i32),
     pub is_held_by_a_program: bool,
     pub toggles: Toggles,
+    pub now: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Keys {
+    pub key: u16,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    pub win: bool,
 }
 
 pub struct MainSide {
@@ -43,6 +55,10 @@ pub struct MainSide {
     buttons: BTreeSet<Button>,
     toggles: Toggles,
     visit: u32,
+    gate: Gate,
+    lock_key: Option<Keys>,
+    hotkeys: Vec<(Keys, Destination)>,
+    swallowed: Option<u16>,
 }
 
 impl MainSide {
@@ -57,6 +73,10 @@ impl MainSide {
             buttons: BTreeSet::new(),
             toggles: Toggles::default(),
             visit: 0,
+            gate: Gate::default(),
+            lock_key: None,
+            hotkeys: Vec::new(),
+            swallowed: None,
         }
     }
 
@@ -97,6 +117,23 @@ impl MainSide {
         self.come_home_unless_welcome()
     }
 
+    pub fn follow(
+        &mut self,
+        settings: &CrossingSettings,
+        keys_of: impl Fn(&KeyCombination) -> Option<Keys>,
+    ) {
+        self.gate.follow(settings);
+        self.lock_key = settings.lock_key.as_ref().and_then(&keys_of);
+        self.hotkeys = settings
+            .hotkeys
+            .iter()
+            .filter_map(|hotkey| Some((keys_of(&hotkey.keys)?, hotkey.to)))
+            .collect();
+        if self.lock_key.is_none() {
+            self.is_locked = false;
+        }
+    }
+
     pub fn is_ready(&mut self, computer: ComputerId) {
         self.ready.insert(computer);
     }
@@ -111,9 +148,13 @@ impl MainSide {
         self.come_home_unless_welcome()
     }
 
-    pub fn has_nothing_to_do_at(&self, place: (i32, i32)) -> bool {
+    pub fn has_nothing_to_do_at(&mut self, place: (i32, i32)) -> bool {
         let next = || beyond_the_edge(&self.layout, self.own, place, |id| self.is_welcome(id));
-        !self.is_away() && next().is_none()
+        let has_nothing = !self.is_away() && next().is_none();
+        if has_nothing {
+            self.gate.leaves_the_edge();
+        }
+        has_nothing
     }
 
     pub fn moved(&mut self, moved: Moved) -> (Verdict, Vec<Effect>) {
@@ -132,8 +173,12 @@ impl MainSide {
             return (Verdict::LetPass, Vec::new());
         }
         match beyond_the_edge(&self.layout, self.own, moved.to, |id| self.is_welcome(id)) {
-            Some((to, at)) => (Verdict::Swallow, self.cross(to, at)),
-            None => (Verdict::LetPass, Vec::new()),
+            Some((to, at)) if self.gate.opens(moved.now) => (Verdict::Swallow, self.cross(to, at)),
+            Some(_) => (Verdict::LetPass, Vec::new()),
+            None => {
+                self.gate.leaves_the_edge();
+                (Verdict::LetPass, Vec::new())
+            }
         }
     }
 
@@ -166,7 +211,29 @@ impl MainSide {
         let is_same =
             |held: &Stroke| (held.key, held.is_extended) == (stroke.key, stroke.is_extended);
         let was_held = self.held.iter().any(is_same);
+        if !stroke.is_down && self.swallowed == Some(stroke.key) {
+            self.swallowed = None;
+            return (Verdict::Swallow, Vec::new());
+        }
         self.held.retain(|held| !is_same(held));
+        let pressed = stroke.is_down.then(|| self.pressed_with(stroke.key));
+        if let Some(pressed) = pressed.filter(|_| !was_held) {
+            if self.lock_key == Some(pressed) {
+                self.is_locked = !self.is_locked;
+                let verdict = if self.is_away() {
+                    self.swallowed = Some(stroke.key);
+                    Verdict::Swallow
+                } else {
+                    Verdict::LetPass
+                };
+                return (verdict, vec![Effect::Locked(self.is_locked)]);
+            }
+            let hotkey = self.hotkeys.iter().find(|(keys, _)| *keys == pressed);
+            if let Some(to) = hotkey.map(|(_, to)| *to) {
+                self.swallowed = Some(stroke.key);
+                return (Verdict::Swallow, self.jump(to));
+            }
+        }
         if stroke.is_down {
             self.held.push(stroke.clone());
         }
@@ -198,6 +265,43 @@ impl MainSide {
             return self.cross(to, at);
         }
         Vec::new()
+    }
+
+    fn pressed_with(&self, key: u16) -> Keys {
+        let is_held = |either: [u16; 2]| self.held.iter().any(|held| either.contains(&held.key));
+        Keys {
+            key,
+            ctrl: is_held([0xA2, 0xA3]),
+            alt: is_held([0xA4, 0xA5]),
+            shift: is_held([0xA0, 0xA1]),
+            win: is_held([0x5B, 0x5C]),
+        }
+    }
+
+    fn jump(&mut self, to: Destination) -> Vec<Effect> {
+        let from = self.pointer_is_on();
+        let to = match to {
+            Destination::Computer(computer) => Some(computer),
+            Destination::Toward(side) => self
+                .layout
+                .touches()
+                .iter()
+                .find(|touch| touch.from == from && touch.side == side)
+                .map(|touch| touch.to),
+        };
+        let Some(to) = to.filter(|to| *to != from && self.buttons.is_empty()) else {
+            return Vec::new();
+        };
+        let Some((x, y)) = middle_of_the_first_monitor(&self.layout, to) else {
+            return Vec::new();
+        };
+        if to == self.own {
+            return self.come_home((x, y));
+        }
+        if !self.is_welcome(to) {
+            return Vec::new();
+        }
+        self.cross(to, Spot { monitor: 1, x, y })
     }
 
     fn cross(&mut self, to: ComputerId, at: Spot) -> Vec<Effect> {
@@ -296,6 +400,7 @@ mod tests {
             to: (x, y),
             is_held_by_a_program: false,
             toggles: Toggles::default(),
+            now: 1_000,
         }
     }
 
@@ -540,5 +645,98 @@ mod tests {
         let presses = |effect: &&Effect| matches!(effect, Effect::PressHere(_));
         assert_eq!(effects.iter().filter(presses).count(), 0);
         assert!(!main.holds_anything());
+    }
+
+    fn keys(written: &str) -> KeyCombination {
+        written.parse().unwrap()
+    }
+
+    fn simple(keys: &KeyCombination) -> Option<Keys> {
+        let has = |modifier| keys.modifiers.contains(&modifier);
+        Some(Keys {
+            key: match keys.key {
+                seam_core::Key::ScrollLock => 0x91,
+                _ => 65,
+            },
+            ctrl: has(seam_core::Modifier::Ctrl),
+            alt: has(seam_core::Modifier::Alt),
+            shift: has(seam_core::Modifier::Shift),
+            win: has(seam_core::Modifier::Win),
+        })
+    }
+
+    #[test]
+    fn the_lock_key_keeps_the_pointer_where_it_is_on_both_sides() {
+        let mut main = sharing();
+        main.follow(&CrossingSettings::default(), simple);
+        let press = |main: &mut MainSide| {
+            let pressed = main.key(stroke(0x91, true));
+            main.key(stroke(0x91, false));
+            pressed
+        };
+
+        assert_eq!(press(&mut main).1, [Effect::Locked(true)]);
+        assert_eq!(main.moved(to(5119, 1200)).0, Verdict::LetPass);
+        assert_eq!(press(&mut main).1, [Effect::Locked(false)]);
+        cross(&mut main);
+
+        let (verdict, effects) = press(&mut main);
+        assert_eq!(
+            (verdict, &effects[..]),
+            (Verdict::Swallow, &[Effect::Locked(true)][..])
+        );
+        let home = Spot {
+            monitor: 2,
+            x: 5117,
+            y: 1000,
+        };
+        assert!(main.reached(LAPTOP, 1, DESKTOP, home).is_empty());
+        press(&mut main);
+        assert!(!main.reached(LAPTOP, 1, DESKTOP, home).is_empty());
+    }
+
+    #[test]
+    fn a_hotkey_jumps_to_a_computer_and_back_without_typing_anything() {
+        let mut main = sharing();
+        let mut settings = CrossingSettings::default();
+        let right = Destination::Toward(seam_core::Side::Right);
+        settings.set_hotkey(keys("ctrl+a"), Some(right)).unwrap();
+        let home = Destination::Computer(DESKTOP);
+        settings.set_hotkey(keys("alt+a"), Some(home)).unwrap();
+        main.follow(&settings, simple);
+
+        assert_eq!(main.key(stroke(65, true)).0, Verdict::LetPass);
+        main.key(stroke(65, false));
+        main.key(stroke(CTRL, true));
+        let (verdict, effects) = main.key(stroke(65, true));
+        assert_eq!(verdict, Verdict::Swallow);
+        assert_eq!(main.pointer_is_on(), LAPTOP);
+        assert!(!sent(&effects).contains(&&ToOther::Key(stroke(65, true))));
+        assert_eq!(main.key(stroke(65, false)), (Verdict::Swallow, Vec::new()));
+        assert_eq!(main.key(stroke(65, true)).0, Verdict::Swallow);
+        assert_eq!(main.pointer_is_on(), LAPTOP);
+        main.key(stroke(65, false));
+        main.key(stroke(CTRL, false));
+
+        main.key(stroke(0xA4, true));
+        main.key(stroke(65, true));
+        assert_eq!(main.pointer_is_on(), DESKTOP);
+        assert_eq!(main.key(stroke(65, false)).0, Verdict::Swallow);
+    }
+
+    #[test]
+    fn with_a_delay_the_pointer_waits_at_the_edge() {
+        let mut main = sharing();
+        let mut settings = CrossingSettings::default();
+        settings.wait(300).unwrap();
+        main.follow(&settings, simple);
+        let at = |now| Moved {
+            now,
+            ..to(5119, 1200)
+        };
+
+        assert_eq!(main.moved(at(1_000)).0, Verdict::LetPass);
+        assert_eq!(main.moved(at(1_200)).0, Verdict::LetPass);
+        assert_eq!(main.moved(at(1_300)).0, Verdict::Swallow);
     }
 }

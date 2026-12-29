@@ -130,7 +130,7 @@ fn described(layout: &Layout, change: Change) -> anyhow::Result<LayoutChange> {
     })
 }
 
-fn computer(layout: &Layout, named: &str) -> anyhow::Result<ComputerId> {
+pub fn computer(layout: &Layout, named: &str) -> anyhow::Result<ComputerId> {
     let id = named.parse::<ComputerId>().ok();
     let mut meant = layout
         .computers

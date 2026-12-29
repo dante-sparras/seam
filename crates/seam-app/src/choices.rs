@@ -5,7 +5,10 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use seam_core::{ComputerId, ComputerName, DeskMonitor, Layout, Shared, replace_file};
+use seam_core::{
+    ComputerId, ComputerName, CrossingError, CrossingSettings, DeskMonitor, Layout, Shared,
+    replace_file,
+};
 use tokio::sync::watch;
 
 const FILE: &str = "shared.json";
@@ -51,6 +54,13 @@ impl SharedChoices {
     ) -> Result<Layout, String> {
         self.change_shared(|shared| change(&mut shared.layout))?;
         Ok(self.shown().as_ref().clone())
+    }
+
+    pub fn change_crossing(
+        &self,
+        change: impl FnOnce(&mut CrossingSettings) -> Result<(), CrossingError>,
+    ) -> Result<(), String> {
+        self.change_shared(|shared| change(&mut shared.crossing))
     }
 
     pub fn turn(&self, is_on: bool) -> Result<(), String> {

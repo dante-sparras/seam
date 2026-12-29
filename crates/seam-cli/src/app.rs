@@ -4,8 +4,8 @@ use seam_core::{
     RealAct, Screenshot, Seen,
 };
 use seam_ipc::{
-    Answer, App, AppReply, AppRequest, Computer, Endpoint, LayoutChange, Pairing, Sharing,
-    ThisComputer, Whereabouts, ask, current_account,
+    Answer, App, AppReply, AppRequest, Computer, CrossingChange, Endpoint, LayoutChange, Pairing,
+    Sharing, ThisComputer, Whereabouts, ask, current_account,
 };
 
 const UNREACHABLE: &str = "cannot reach the Seam app on this computer";
@@ -168,6 +168,16 @@ impl RunningApp {
     pub async fn turn_sharing(&self, is_on: bool) -> anyhow::Result<Result<Sharing, String>> {
         match self.ask(&AppRequest::TurnSharing { is_on }).await? {
             AppReply::SharingTurned(turned) => Ok(turned),
+            other => bail!("the app gave an unexpected answer: {other:?}"),
+        }
+    }
+
+    pub async fn change_crossing(
+        &self,
+        change: CrossingChange,
+    ) -> anyhow::Result<Result<Sharing, String>> {
+        match self.ask(&AppRequest::ChangeCrossing(change)).await? {
+            AppReply::SharingTurned(changed) => Ok(changed),
             other => bail!("the app gave an unexpected answer: {other:?}"),
         }
     }

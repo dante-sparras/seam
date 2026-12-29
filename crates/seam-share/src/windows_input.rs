@@ -7,6 +7,7 @@ use windows::Win32::{
     Security::TOKEN_QUERY,
     System::{
         Power::{ES_DISPLAY_REQUIRED, ES_SYSTEM_REQUIRED, SetThreadExecutionState},
+        SystemInformation::GetTickCount64,
         Threading::{OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION},
     },
     UI::{
@@ -120,7 +121,12 @@ pub fn pointer() -> Option<Pointer> {
     Some(Pointer {
         at: (at.x, at.y),
         is_held_by_a_program: is_confined() || is_hidden(),
+        now: now(),
     })
+}
+
+pub fn now() -> u64 {
+    unsafe { GetTickCount64() }
 }
 
 pub fn is_down(key: u16) -> bool {

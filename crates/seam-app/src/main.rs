@@ -25,8 +25,8 @@ use seam_core::{
 };
 use seam_input::{PersonWatch, RealInput, WindowsHands};
 use seam_ipc::{
-    Answered, AppReply, AppRequest, Computer, Endpoint, LayoutChange, Listener, Pairing, Status,
-    ThisComputer, Whereabouts, current_account,
+    Answered, AppReply, AppRequest, Computer, CrossingChange, Endpoint, LayoutChange, Listener,
+    Pairing, Status, ThisComputer, Whereabouts, current_account,
 };
 use seam_net::{
     DEFAULT_PORT, Identity, Network, PairedComputer, PairingState, RemoteAnswer, RemoteReply,
@@ -461,6 +461,19 @@ async fn answer(here: Here<'_>, request: AppRequest) -> Answered<AppReply> {
             };
             AppReply::SharingTurned(turned.map(|()| sharing_now(choices, sharing)))
         }
+        AppRequest::ChangeCrossing(change) => {
+            let changed = choices.change_crossing(|crossing| {
+                match change {
+                    CrossingChange::Delay { milliseconds } => crossing.wait(milliseconds)?,
+                    CrossingChange::DoubleTap(is_needed) => crossing.needs_double_tap = is_needed,
+                    CrossingChange::LockKey(keys) => crossing.lock_key = keys,
+                    CrossingChange::Hotkey { keys, to } => crossing.set_hotkey(keys, to)?,
+                    CrossingChange::Clipboard(is_shared) => crossing.shares_clipboard = is_shared,
+                }
+                Ok(())
+            });
+            AppReply::SharingTurned(changed.map(|()| sharing_now(choices, sharing)))
+        }
         AppRequest::Layout => AppReply::Layout(choices.shown().as_ref().clone()),
         AppRequest::ChangeLayout(change) => {
             AppReply::LayoutChanged(choices.change(|layout| match change {
@@ -503,6 +516,8 @@ fn sharing_now(choices: &SharedChoices, sharing: &Sharing) -> seam_ipc::Sharing 
     let shared = shared.borrow();
     seam_ipc::Sharing {
         is_on: shared.is_on,
+        is_locked: sharing.is_locked(),
+        crossing: shared.crossing.clone(),
         main: shared.layout.main,
         problem: sharing.problem(),
         reaches_administrator_programs: sharing.reaches_administrator_programs(),

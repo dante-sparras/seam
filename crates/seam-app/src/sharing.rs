@@ -8,7 +8,7 @@ use std::{
     time::Duration,
 };
 
-use seam_core::{ComputerId, Instance, Layout, Permission, PermissionStore};
+use seam_core::{ComputerId, CrossingSettings, Instance, Layout, Permission, PermissionStore};
 use seam_input::PersonWatch;
 use seam_ipc::{
     Endpoint, ServiceReply, ServiceRequest, ask, borrow_hands, read_message, write_message,
@@ -45,7 +45,8 @@ pub struct Sharing {
 #[derive(Default)]
 struct State {
     reach: Option<UnboundedSender<Order>>,
-    arranged: Option<Arc<Layout>>,
+    arranged: Option<(Arc<Layout>, CrossingSettings)>,
+    is_locked: bool,
     is_capturing: bool,
     is_lent_by_the_service: bool,
     pointer_is_on: Option<ComputerId>,
@@ -115,6 +116,10 @@ impl Sharing {
     pub fn reaches_administrator_programs(&self) -> bool {
         let state = self.state();
         state.reach.is_some() && state.is_lent_by_the_service
+    }
+
+    pub fn is_locked(&self) -> bool {
+        self.state().is_locked
     }
 
     pub fn pointer_is_on(&self) -> Option<ComputerId> {
@@ -232,6 +237,7 @@ impl Sharing {
                     let is_away = on.is_some_and(|on| on != self.own);
                     self.person.is_at_another_computer(is_away);
                 }
+                News::Locked(is_locked) => state.is_locked = is_locked,
                 News::Reply { line, bytes } => {
                     if let Some(line) = state.lines.get(&line) {
                         let _ = line.send(bytes);
@@ -260,12 +266,17 @@ impl Sharing {
         let is_main = layout.main == Some(self.own);
         let mut state = self.state();
         let rival = state.rival.filter(|_| is_main);
-        if state.arranged.as_ref() != Some(&layout) {
+        let wanted = (
+            Arc::clone(&layout),
+            self.choices.current().borrow().crossing.clone(),
+        );
+        if state.arranged.as_ref() != Some(&wanted) {
             state.order(Order::Arrange {
                 own: self.own,
                 layout: layout.as_ref().clone(),
+                crossing: wanted.1.clone(),
             });
-            state.arranged = Some(Arc::clone(&layout));
+            state.arranged = Some(wanted);
         }
         state.problem = rival
             .map(|rival| format!("{rival} is running here and shares the mouse. End it first"));

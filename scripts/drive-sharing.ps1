@@ -120,6 +120,38 @@ try {
         $x = [int] [Seam.Display]::PointerPlace().Split(',')[0]
         Assert-Equal $true ($x -gt 1900) "pointer coming home at the right side: $x"
 
+        $right, $left, $scrollLock = 0x27, 0x25, 0x91
+        $null = & $seam crossing hotkey ctrl+alt+right right --instance $desktop
+        $null = & $seam crossing hotkey ctrl+alt+left $desktop --instance $desktop
+        Start-Sleep -Milliseconds 500
+        [Seam.Display]::PressTogether($control, $alt, $right)
+        Wait-Until 'hotkey crossing to the right' { (Get-PointerComputer $desktop) -eq $laptop } -Seconds 3
+        [Seam.Display]::PressTogether($scrollLock)
+        Move-Mouse 300 540
+        Move-Mouse 0 540
+        Start-Sleep -Milliseconds 300
+        Assert-Equal $laptop (Get-PointerComputer $desktop) 'pointer staying on the laptop while it is locked'
+        Assert-Equal $true ((& $seam crossing --instance $desktop) -match 'stays where it is now').StartsWith('Lock key') 'lock shown'
+        [Seam.Display]::PressTogether($scrollLock)
+        [Seam.Display]::PressTogether($control, $alt, $left)
+        Wait-Until 'hotkey crossing to a computer by name' { (Get-PointerComputer $desktop) -eq $desktop } -Seconds 3
+        Assert-Equal $false ([Seam.Display]::IsHeld($control) -or [Seam.Display]::IsHeld($alt)) 'a key of the hotkey left down'
+
+        $null = & $seam crossing delay 1000 --instance $desktop
+        Start-Sleep -Milliseconds 500
+        Move-Mouse 1700 540
+        Move-Mouse 1919 540
+        Start-Sleep -Milliseconds 300
+        Move-Mouse 1919 541
+        Assert-Equal $desktop (Get-PointerComputer $desktop) 'pointer waiting at the edge'
+        Start-Sleep -Milliseconds 900
+        Move-Mouse 1919 540
+        Wait-Until 'pointer crossing after the delay' { (Get-PointerComputer $desktop) -eq $laptop } -Seconds 3
+        $null = & $seam crossing delay 0 --instance $desktop
+        Start-Sleep -Milliseconds 500
+        [Seam.Display]::PressTogether($control, $alt, $left)
+        Wait-Until 'pointer home again' { (Get-PointerComputer $desktop) -eq $desktop } -Seconds 3
+
         Send-ToLaptop
         $null = & $seam deny $desktop share --instance $laptop
         Wait-Until 'shared pointer home after the approval was taken away' { (Get-PointerComputer $desktop) -eq $desktop } -Seconds 4

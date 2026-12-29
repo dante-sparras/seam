@@ -1,6 +1,7 @@
 mod app;
 mod computers;
 mod control;
+mod crossing;
 mod detached;
 mod elevation;
 mod layout;
@@ -141,6 +142,13 @@ enum Command {
     )]
     Sharing(sharing::Wanted),
     #[command(
+        about = "Show or change how the shared pointer crosses, the same on all computers",
+        long_about = "Show or change how the shared pointer crosses: a delay or a double tap at the \
+                      edge, the key that keeps it on one computer, hotkeys that cross, and whether \
+                      the clipboard comes along."
+    )]
+    Crossing(crossing::Wanted),
+    #[command(
         about = "Remove a paired computer",
         long_about = "Remove a paired computer and close its connection at once. If it had \
                       permissions on this computer, an administrator then has to approve taking them \
@@ -171,6 +179,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         Command::Mcp(options) => mcp::serve(&instance, options).await?,
         Command::Layout(wanted) => layout::show_or_change(&instance, wanted).await?,
         Command::Sharing(wanted) => sharing::show_or_turn(&instance, &wanted).await?,
+        Command::Crossing(wanted) => crossing::show_or_change(&instance, wanted).await?,
         Command::Unpair(subject) => unpair::unpair(&instance, &subject).await?,
         Command::Log(wanted) => log::show(&instance, &wanted)?,
         Command::Real(real) => real::perform(&instance, real).await?,

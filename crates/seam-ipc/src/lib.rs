@@ -9,8 +9,8 @@ pub use client::{Answer, AskError, ask};
 pub use endpoint::Endpoint;
 pub use hands::{HandsListener, borrow_hands, hands_path, read_message, write_message};
 pub use message::{
-    Answered, App, AppReply, AppRequest, Computer, LayoutChange, Pairing, Program, Service,
-    ServiceReply, ServiceRequest, Sharing, Status, ThisComputer, Whereabouts,
+    Answered, App, AppReply, AppRequest, Computer, CrossingChange, LayoutChange, Pairing, Program,
+    Service, ServiceReply, ServiceRequest, Sharing, Status, ThisComputer, Whereabouts,
 };
 pub use server::{BindError, Listener};
 pub use win32::{Account, account_of_process, account_of_token, current_account};

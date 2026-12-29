@@ -1,4 +1,5 @@
 mod capture;
+mod gate;
 mod geometry;
 mod main_side;
 mod other_side;

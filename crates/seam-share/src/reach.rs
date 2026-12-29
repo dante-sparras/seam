@@ -5,7 +5,8 @@ use std::{
     time::Duration,
 };
 
-use seam_core::{ComputerId, Layout};
+use seam_core::{ComputerId, CrossingSettings, KeyCombination, Layout, Modifier};
+use seam_input::virtual_key_of;
 use seam_keys::Sealed;
 use seam_screen::{PhysicalPixels, is_ordinary_desktop_shown};
 use serde::{Deserialize, Serialize};
@@ -16,7 +17,7 @@ use tokio::{
 
 use crate::{
     capture::Capture,
-    main_side::{Effect, MainSide},
+    main_side::{Effect, Keys, MainSide},
     other_side::OtherSide,
     packets::{Packets, packed},
     windows_input::{Hands, pointer},
@@ -30,6 +31,7 @@ pub enum Order {
     Arrange {
         own: ComputerId,
         layout: Layout,
+        crossing: CrossingSettings,
     },
     Capture(bool),
     Ready(ComputerId),
@@ -59,6 +61,7 @@ pub enum News {
     Reply { line: u64, bytes: Vec<u8> },
     Refused { line: u64 },
     CannotCapture(String),
+    Locked(bool),
 }
 
 type MayShare = Box<dyn Fn(ComputerId) -> bool + Send>;
@@ -68,6 +71,7 @@ pub struct Reach {
     may_share: MayShare,
     own: Option<ComputerId>,
     layout: Layout,
+    crossing: CrossingSettings,
     capturing: Option<Capturing>,
     lines: HashMap<u64, Line>,
     shows_the_secure_desktop: bool,
@@ -96,6 +100,7 @@ impl Reach {
             may_share: Box::new(may_share),
             own: None,
             layout: Layout::default(),
+            crossing: CrossingSettings::default(),
             capturing: None,
             lines: HashMap::new(),
             shows_the_secure_desktop: false,
@@ -117,10 +122,21 @@ impl Reach {
 
     fn obey(&mut self, order: Order) {
         match order {
-            Order::Arrange { own, layout } => {
+            Order::Arrange {
+                own,
+                layout,
+                crossing,
+            } => {
                 self.own = Some(own);
                 self.layout = layout.clone();
-                self.act(|main| main.arrange(layout));
+                self.crossing = crossing;
+                for line in self.lines.values_mut() {
+                    line.other.follow(&self.crossing);
+                }
+                self.act(|main| {
+                    main.follow(&self.crossing, keys_of);
+                    main.arrange(layout)
+                });
                 self.check_permissions();
             }
             Order::Capture(true) => self.start_capturing(),
@@ -140,11 +156,13 @@ impl Reach {
                 let (Some(own), Ok(sealed)) = (self.own, Sealed::for_anyone()) else {
                     return self.refuse(line);
                 };
+                let mut other = OtherSide::new(own);
+                other.follow(&self.crossing);
                 let opened = Line {
                     sealed,
                     from: None,
                     packets: Packets::default(),
-                    other: OtherSide::new(own),
+                    other,
                     hands: Hands::default(),
                 };
                 self.lines.insert(line, opened);
@@ -163,7 +181,12 @@ impl Reach {
             return;
         };
         let main = Arc::new(Mutex::new(MainSide::new(own)));
-        lock(&main).arrange(self.layout.clone());
+        {
+            let mut main = lock(&main);
+            main.follow(&self.crossing, keys_of);
+            main.arrange(self.layout.clone());
+        }
+        let locked = self.news.clone();
         let news = self.news.clone();
         let sent = self.news.clone();
         let watched = Arc::clone(&main);
@@ -175,6 +198,9 @@ impl Reach {
             move |_| {
                 let on = lock(&watched).pointer_is_on();
                 let _ = news.send(News::PointerIsOn(Some(on)));
+            },
+            move |is_locked| {
+                let _ = locked.send(News::Locked(is_locked));
             },
         );
         match capture {
@@ -289,6 +315,17 @@ impl Drop for Reach {
     }
 }
 
+fn keys_of(keys: &KeyCombination) -> Option<Keys> {
+    let has = |modifier| keys.modifiers.contains(&modifier);
+    Some(Keys {
+        key: virtual_key_of(keys).ok()?,
+        ctrl: has(Modifier::Ctrl),
+        alt: has(Modifier::Alt),
+        shift: has(Modifier::Shift),
+        win: has(Modifier::Win),
+    })
+}
+
 fn lock<T>(shared: &Mutex<T>) -> MutexGuard<'_, T> {
     shared.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -356,6 +393,7 @@ mod tests {
         reach.obey(Order::Arrange {
             own: LAPTOP,
             layout,
+            crossing: CrossingSettings::default(),
         });
         (reach, news)
     }
@@ -400,6 +438,7 @@ mod tests {
         open.obey(Order::Arrange {
             own: LAPTOP,
             layout: desk(),
+            crossing: CrossingSettings::default(),
         });
 
         assert!(open.lines.is_empty());

@@ -2,7 +2,7 @@ use std::cmp::Ordering;
 
 use serde::{Deserialize, Serialize};
 
-use crate::{ComputerId, Layout};
+use crate::{ComputerId, CrossingSettings, Layout};
 
 const A_DAY: u64 = 24 * 60 * 60 * 1_000;
 
@@ -19,6 +19,8 @@ pub struct Shared {
     version: Version,
     #[serde(default)]
     pub is_on: bool,
+    #[serde(default)]
+    pub crossing: CrossingSettings,
     pub layout: Layout,
 }
 
@@ -32,6 +34,7 @@ impl Shared {
                 described_by: by,
             },
             is_on: false,
+            crossing: CrossingSettings::default(),
             layout: Layout::default(),
         }
     }
@@ -53,7 +56,7 @@ impl Shared {
 
     pub fn wins_over(&self, other: &Self) -> bool {
         let as_text = |shared: &Self| {
-            let chosen = (shared.is_on, &shared.layout);
+            let chosen = (shared.is_on, &shared.crossing, &shared.layout);
             serde_json::to_string(&chosen).unwrap_or_default()
         };
         match self.version.cmp(&other.version) {
@@ -69,7 +72,7 @@ impl Shared {
     }
 
     pub fn is_sound(&self) -> bool {
-        self.layout.is_sound()
+        self.layout.is_sound() && self.crossing.is_sound()
     }
 }
 
