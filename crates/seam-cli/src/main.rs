@@ -17,6 +17,7 @@ mod sharing;
 mod start;
 mod status;
 mod unpair;
+mod window;
 
 use std::process::ExitCode;
 
@@ -55,6 +56,8 @@ enum Command {
                       this terminal closes."
     )]
     Start(start::Options),
+    #[command(about = "Open Seam's window, or bring it to the front")]
+    Window,
     #[command(about = "List the paired computers")]
     Computers {
         #[arg(long, help = "Print JSON")]
@@ -179,6 +182,7 @@ async fn main() -> anyhow::Result<ExitCode> {
         Command::Mcp(options) => mcp::serve(&instance, options).await?,
         Command::Layout(wanted) => layout::show_or_change(&instance, wanted).await?,
         Command::Sharing(wanted) => sharing::show_or_turn(&instance, &wanted).await?,
+        Command::Window => window::open(&instance)?,
         Command::Crossing(wanted) => crossing::show_or_change(&instance, wanted).await?,
         Command::Unpair(subject) => unpair::unpair(&instance, &subject).await?,
         Command::Log(wanted) => log::show(&instance, &wanted)?,

@@ -2,7 +2,7 @@
 
 Seam replaces Synergy for daily use on Windows 11, and lets agents see and control the same computers. The [glossary](GLOSSARY.md) defines the terms.
 
-So far `seam status`, pairing, the connection between paired computers, permissions, screenshots, background control, real input, the list of computers, the sign, stop hotkey and log, and the MCP server are built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
+Milestones 1 and 2 below are built. When code and this page disagree about a finished milestone, the code is right and this page needs fixing.
 
 ## Scope
 

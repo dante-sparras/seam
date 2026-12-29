@@ -191,6 +191,16 @@ impl Oversight {
         self.change(|_| true);
     }
 
+    pub fn agents_at_work(&self) -> Vec<Agent> {
+        let mut agents: Vec<Agent> = Vec::new();
+        for agent in self.at_work().iter() {
+            if !agents.contains(agent) {
+                agents.push(agent.clone());
+            }
+        }
+        agents
+    }
+
     pub fn let_agents_back(self: &Arc<Self>) {
         self.change(|_| false);
     }

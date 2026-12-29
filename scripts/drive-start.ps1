@@ -64,7 +64,17 @@ try {
     Connect-Copies $laptop $desktop "127.0.0.1:$desktopPort"
 
     if ($env:CI) {
-        $up, $enter = 0x26, 0x0D
+        $up, $down, $enter = 0x26, 0x28, 0x0D
+        foreach ($expected in 'is on', 'is off') {
+            [Seam.Display]::OpenTrayMenu($name)
+            Wait-Until 'menu of the tray icon open' { [Seam.Display]::HasOpenMenu() } -Seconds 3
+            Start-Sleep -Milliseconds 300
+            foreach ($key in $down, $down, $enter) {
+                [Seam.Display]::PressInTrayMenu($name, $key)
+                Start-Sleep -Milliseconds 100
+            }
+            Wait-Until "sharing $expected after the menu of the tray icon" { @(& $seam sharing --instance $desktop)[0].EndsWith($expected) } -Seconds 5
+        }
         foreach ($expected in 'stopped*', 'may work*') {
             [Seam.Display]::OpenTrayMenu($name)
             Wait-Until 'menu of the tray icon open' { [Seam.Display]::HasOpenMenu() } -Seconds 3

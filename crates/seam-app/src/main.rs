@@ -22,12 +22,12 @@ use clap::Parser;
 use seam_control::{BackgroundControl, CuaSettings};
 use seam_core::{
     ComputerId, ComputerName, Effect, Instance, Obstacle, PermissionStore, Presence,
-    USUAL_IDLE_TIME, data_folder, forget_failure, record_failure,
+    USUAL_IDLE_TIME, WINDOW_PROGRAM, data_folder, forget_failure, record_failure,
 };
 use seam_input::{PersonWatch, RealInput, WindowsHands};
 use seam_ipc::{
-    Answered, AppReply, AppRequest, Computer, CrossingChange, Endpoint, LayoutChange, Listener,
-    Pairing, Status, ThisComputer, Whereabouts, current_account,
+    AgentsHere, Answered, AppReply, AppRequest, Computer, ConfigChange, CrossingChange, Endpoint,
+    LayoutChange, Listener, Pairing, Status, ThisComputer, Whereabouts, current_account,
 };
 use seam_net::{
     DEFAULT_PORT, Identity, Network, PairedComputer, PairingState, RemoteAnswer, RemoteReply,
@@ -36,13 +36,13 @@ use seam_net::{
 use seam_screen::monitors_on_the_desk;
 
 use choices::SharedChoices;
-use config::{ConfigFile, USUAL_STOP_HOTKEY};
+use config::{Choices, ConfigFile, USUAL_STOP_HOTKEY};
 use oversight::Oversight;
 use seam_share::program_that_shares_the_mouse;
-use seam_tray::{Choice, Tray};
+use seam_tray::{Choice, Shown, Tray};
 use sharing::Sharing;
 use sign_in::SignIn;
-use this_computer::{Overseen, SignedInComputer};
+use this_computer::{Overseen, SignedInComputer, show_name_here};
 use tokio::{
     sync::Notify,
     task::JoinSet,
@@ -157,7 +157,7 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
     let sharing = Arc::new(OnceLock::new());
     let network = Arc::new(Network::start(Settings {
         folder: folder.clone(),
-        name,
+        name: name.clone(),
         listen,
         this_computer: Box::new(Overseen {
             oversight: Arc::clone(&oversight),
@@ -172,6 +172,7 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
                 config: config.clone(),
                 choices: Arc::clone(&choices),
                 sharing: Arc::clone(&sharing),
+                name: name.clone(),
                 real_input: Arc::new(RealInput::new(WindowsHands, person.clone())),
             },
         }),
@@ -194,7 +195,7 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
     ));
     let quit = Arc::new(Notify::new());
     let tray = (instance.is_default() || tray_icon)
-        .then(|| show_in_tray(&instance, &oversight, &quit))
+        .then(|| show_in_tray(&instance, &oversight, &choices, &quit))
         .transpose()?;
     forget_failure(&folder)?;
     let answering = Arc::clone(&network);
@@ -231,6 +232,7 @@ async fn run(arguments: Arguments) -> anyhow::Result<()> {
 fn show_in_tray(
     instance: &Instance,
     oversight: &Arc<Oversight>,
+    choices: &Arc<SharedChoices>,
     quit: &Arc<Notify>,
 ) -> anyhow::Result<Arc<Tray>> {
     let name = if instance.is_default() {
@@ -240,27 +242,54 @@ fn show_in_tray(
     };
     let runtime = tokio::runtime::Handle::current();
     let (chosen, quit) = (Arc::clone(oversight), Arc::clone(quit));
+    let (sharing, of) = (Arc::clone(choices), instance.clone());
     let tray = Arc::new(Tray::start(name, move |choice| {
         let _in_runtime = runtime.enter();
         match choice {
+            Choice::OpenWindow => open_window(&of),
+            Choice::Share(is_on) => {
+                let rival = is_on.then(program_that_shares_the_mouse).flatten();
+                if rival.is_none() && sharing.turn(is_on).is_ok() {
+                    return;
+                }
+                open_window(&of);
+            }
             Choice::StopAgents => chosen.stop_agents(),
             Choice::LetAgentsBack => chosen.let_agents_back(),
             Choice::Quit => quit.notify_one(),
         }
     })?);
-    let (mut stops, shown) = (oversight.stops(), Arc::downgrade(&tray));
+    let (mut stops, mut shared) = (oversight.stops(), choices.current());
+    let shown = Arc::downgrade(&tray);
     tokio::spawn(async move {
         loop {
-            let are_stopped = *stops.borrow_and_update();
+            let agents_are_stopped = *stops.borrow_and_update();
+            let is_sharing = shared.borrow_and_update().is_on;
             let Some(tray) = shown.upgrade() else { return };
-            tray.show(are_stopped);
+            tray.show(Shown {
+                agents_are_stopped,
+                is_sharing,
+            });
             drop(tray);
-            if stops.changed().await.is_err() {
+            let changed = tokio::select! {
+                changed = stops.changed() => changed,
+                changed = shared.changed() => changed,
+            };
+            if changed.is_err() {
                 return;
             }
         }
     });
     Ok(tray)
+}
+
+fn open_window(instance: &Instance) {
+    let Ok(own) = std::env::current_exe() else {
+        return;
+    };
+    let _ = std::process::Command::new(own.with_file_name(WINDOW_PROGRAM))
+        .args(["--instance", &instance.to_string()])
+        .spawn();
 }
 
 async fn follow_monitors(choices: Arc<SharedChoices>) {
@@ -309,10 +338,7 @@ async fn keep_choices_equal(network: Arc<Network>, choices: Arc<SharedChoices>) 
 async fn follow_config(config: ConfigFile, oversight: Arc<Oversight>, sign_in: Arc<SignIn>) {
     loop {
         match config.read() {
-            Ok(choices) => {
-                oversight.use_hotkey(&choices.stop_hotkey);
-                let _ = sign_in.follow(choices.start_at_sign_in);
-            }
+            Ok(choices) => follow(&choices, &oversight, &sign_in),
             Err(_) if oversight.hotkey().working.is_none() => {
                 if let Ok(usual) = USUAL_STOP_HOTKEY.parse() {
                     oversight.use_hotkey(&usual);
@@ -324,11 +350,28 @@ async fn follow_config(config: ConfigFile, oversight: Arc<Oversight>, sign_in: A
     }
 }
 
+fn follow(choices: &Choices, oversight: &Oversight, sign_in: &SignIn) {
+    oversight.use_hotkey(&choices.stop_hotkey);
+    let _ = sign_in.follow(choices.start_at_sign_in);
+}
+
+async fn stop_agents_elsewhere(network: &Arc<Network>) -> Vec<ComputerName> {
+    let mut stops = JoinSet::new();
+    for computer in network.computers() {
+        let network = Arc::clone(network);
+        stops.spawn(async move {
+            let stopped = network.ask(computer.id, &RemoteRequest::StopAgents).await;
+            stopped.is_err().then_some(computer.name)
+        });
+    }
+    stops.join_all().await.into_iter().flatten().collect()
+}
+
 struct Here<'a> {
     network: &'a Arc<Network>,
     person: &'a PersonWatch,
     config: &'a ConfigFile,
-    oversight: &'a Oversight,
+    oversight: &'a Arc<Oversight>,
     sign_in: &'a SignIn,
     choices: &'a SharedChoices,
     sharing: &'a Sharing,
@@ -354,6 +397,7 @@ async fn answer(here: Here<'_>, request: AppRequest) -> Answered<AppReply> {
                 id,
                 agents_are_stopped: oversight.are_stopped(),
                 starts_at_sign_in: sign_in.starts_seam(),
+                idle_seconds: config.idle_time().unwrap_or(USUAL_IDLE_TIME).as_secs(),
                 stop_hotkey: hotkey.working.map(|keys| keys.to_string()),
                 stop_hotkey_problem: hotkey.problem,
                 config_problem: config.idle_time().err(),
@@ -452,6 +496,44 @@ async fn answer(here: Here<'_>, request: AppRequest) -> Answered<AppReply> {
             });
             AppReply::Unpaired(unpaired.map_err(|error| error.to_string()))
         }
+        AppRequest::ChangeConfig(change) => {
+            let changed = config.change(&change);
+            if let (Ok(()), Ok(choices)) = (&changed, config.read()) {
+                follow(&choices, oversight, sign_in);
+            }
+            let problem = oversight.hotkey().problem;
+            AppReply::ConfigChanged(match (changed, change, problem) {
+                (Ok(()), ConfigChange::StopHotkey(_), Some(problem)) => Err(problem),
+                (changed, ..) => changed,
+            })
+        }
+        AppRequest::Agents => AppReply::Agents(AgentsHere {
+            are_stopped: oversight.are_stopped(),
+            at_work: oversight.agents_at_work(),
+        }),
+        AppRequest::LetAgentsBack => {
+            oversight.let_agents_back();
+            AppReply::AgentsStopped { not_on: Vec::new() }
+        }
+        AppRequest::StopAgents { everywhere } => {
+            oversight.stop_agents();
+            let not_on = if everywhere {
+                stop_agents_elsewhere(network).await
+            } else {
+                Vec::new()
+            };
+            AppReply::AgentsStopped { not_on }
+        }
+        AppRequest::ShowName { computer } => {
+            let (name, own) = network.this_computer();
+            AppReply::NameShown(if computer == own {
+                show_name_here(name);
+                Ok(())
+            } else {
+                let shown = network.ask(computer, &RemoteRequest::ShowName).await;
+                shown.map(|_| ())
+            })
+        }
         AppRequest::Sharing => AppReply::Sharing(sharing_now(choices, sharing)),
         AppRequest::TurnSharing { is_on } => {
             let rival = is_on.then(program_that_shares_the_mouse).flatten();
@@ -494,6 +576,10 @@ async fn answer(here: Here<'_>, request: AppRequest) -> Answered<AppReply> {
                     side,
                     other,
                 } => layout.move_beside(computer, side, other),
+                LayoutChange::PutBack(before) => {
+                    layout.put_back(&before);
+                    Ok(())
+                }
                 LayoutChange::TakeOut { computer } => {
                     layout.take_out(computer);
                     Ok(())

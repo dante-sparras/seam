@@ -28,11 +28,11 @@ use windows::{
             WindowsAndMessaging::{
                 AppendMenuW, CreateIconIndirect, CreatePopupMenu, CreateWindowExW, DefWindowProcW,
                 DestroyIcon, DestroyMenu, DestroyWindow, DispatchMessageW, EndMenu, GetMessageW,
-                HICON, ICONINFO, KillTimer, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG, PostMessageW,
-                RegisterClassW, RegisterWindowMessageW, SM_CXSMICON, SetForegroundWindow, SetTimer,
-                TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenuEx, WM_APP, WM_CLOSE,
-                WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_NULL, WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW,
-                WS_POPUP,
+                HICON, ICONINFO, KillTimer, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING, MSG,
+                PostMessageW, RegisterClassW, RegisterWindowMessageW, SM_CXSMICON,
+                SetForegroundWindow, SetTimer, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON,
+                TrackPopupMenuEx, WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_DISPLAYCHANGE, WM_NULL,
+                WM_TIMER, WNDCLASSW, WS_EX_TOOLWINDOW, WS_POPUP,
             },
         },
     },
@@ -47,16 +47,27 @@ const CHOSEN_BY_KEYBOARD: u32 = NIN_SELECT | 1;
 const ICON: u32 = 1;
 const STOP_OR_LET_BACK: usize = 1;
 const QUIT: usize = 2;
+const OPEN_WINDOW: usize = 3;
+const SHARE: usize = 4;
 const OPAQUE_EVERYWHERE: [u8; 1024] = [0; 1024];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
+    OpenWindow,
+    Share(bool),
     StopAgents,
     LetAgentsBack,
     Quit,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Shown {
+    pub agents_are_stopped: bool,
+    pub is_sharing: bool,
+}
+
 enum Event {
+    IconPressed,
     IconUsed(POINT),
     TaskbarChanged,
     AskedToClose,
@@ -67,7 +78,7 @@ thread_local! {
 }
 
 enum Order {
-    Show { agents_are_stopped: bool },
+    Show(Shown),
     Remove,
 }
 
@@ -80,7 +91,7 @@ pub struct Tray {
 struct Icon {
     window: HWND,
     name: String,
-    agents_are_stopped: bool,
+    shown: Shown,
 }
 
 impl Tray {
@@ -95,7 +106,7 @@ impl Tray {
                     let icon = Icon {
                         window,
                         name,
-                        agents_are_stopped: false,
+                        shown: Shown::default(),
                     };
                     icon.follow_orders(&arriving, &on_choice);
                 }
@@ -114,8 +125,8 @@ impl Tray {
         })
     }
 
-    pub fn show(&self, agents_are_stopped: bool) {
-        self.order(Order::Show { agents_are_stopped });
+    pub fn show(&self, shown: Shown) {
+        self.order(Order::Show(shown));
     }
 
     fn order(&self, order: Order) {
@@ -178,9 +189,10 @@ unsafe extern "system" fn respond(
         let _ = unsafe { EndMenu() };
     }
     let event = match message {
-        ICON_USED => match place_of_use(first, second) {
-            Some(place) => Event::IconUsed(place),
-            None => return LRESULT(0),
+        ICON_USED => match second.0 as u32 & 0xFFFF {
+            WM_CONTEXTMENU => Event::IconUsed(place_of_use(first)),
+            NIN_SELECT | CHOSEN_BY_KEYBOARD => Event::IconPressed,
+            _ => return LRESULT(0),
         },
         WM_CLOSE => Event::AskedToClose,
         WM_DISPLAYCHANGE | WM_TIMER => Event::TaskbarChanged,
@@ -192,15 +204,12 @@ unsafe extern "system" fn respond(
     LRESULT(0)
 }
 
-fn place_of_use(first: WPARAM, second: LPARAM) -> Option<POINT> {
-    let how = second.0 as u32 & 0xFFFF;
+fn place_of_use(first: WPARAM) -> POINT {
     let word = |shift: u32| i32::from((first.0 >> shift) as u16 as i16);
-    [WM_CONTEXTMENU, NIN_SELECT, CHOSEN_BY_KEYBOARD]
-        .contains(&how)
-        .then(|| POINT {
-            x: word(0),
-            y: word(16),
-        })
+    POINT {
+        x: word(0),
+        y: word(16),
+    }
 }
 
 fn taskbar_created() -> u32 {
@@ -220,14 +229,15 @@ impl Icon {
                             on_choice(choice);
                         }
                     }
+                    Event::IconPressed => on_choice(Choice::OpenWindow),
                     Event::TaskbarChanged => self.show(),
                     Event::AskedToClose => on_choice(Choice::Quit),
                 }
             }
             for order in orders.try_iter() {
                 match order {
-                    Order::Show { agents_are_stopped } => {
-                        self.agents_are_stopped = agents_are_stopped;
+                    Order::Show(shown) => {
+                        self.shown = shown;
                         self.show();
                     }
                     Order::Remove => return self.remove(),
@@ -237,7 +247,7 @@ impl Icon {
     }
 
     fn ask(&self, at: POINT) -> windows::core::Result<Option<Choice>> {
-        let (state, change, choice) = if self.agents_are_stopped {
+        let (state, change, choice) = if self.shown.agents_are_stopped {
             (
                 w!("Agents are stopped"),
                 w!("Let agents back"),
@@ -250,9 +260,17 @@ impl Icon {
                 Choice::StopAgents,
             )
         };
+        let open = format!("Open {}", self.name);
         let chosen = unsafe {
             let menu = CreatePopupMenu()?;
-            let filled = AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, &HSTRING::from(&self.name))
+            let sharing = if self.shown.is_sharing {
+                MF_STRING | MF_CHECKED
+            } else {
+                MF_STRING
+            };
+            let filled = AppendMenuW(menu, MF_STRING, OPEN_WINDOW, &HSTRING::from(open))
+                .and_then(|()| AppendMenuW(menu, sharing, SHARE, w!("Share mouse and keyboard")))
+                .and_then(|()| AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()))
                 .and_then(|()| AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, state))
                 .and_then(|()| AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null()))
                 .and_then(|()| AppendMenuW(menu, MF_STRING, STOP_OR_LET_BACK, change))
@@ -266,6 +284,8 @@ impl Icon {
         }?;
         Ok(match chosen {
             STOP_OR_LET_BACK => Some(choice),
+            OPEN_WINDOW => Some(Choice::OpenWindow),
+            SHARE => Some(Choice::Share(!self.shown.is_sharing)),
             QUIT => Some(Choice::Quit),
             _ => None,
         })
@@ -274,14 +294,14 @@ impl Icon {
     fn show(&self) {
         let dpi = unsafe { GetDpiForWindow(self.window) };
         let size = unsafe { GetSystemMetricsForDpi(SM_CXSMICON, dpi) }.clamp(16, 64);
-        let Ok(picture) = picture(size, self.agents_are_stopped) else {
+        let Ok(picture) = picture(size, self.shown.agents_are_stopped) else {
             return;
         };
         let mut icon = self.data();
         icon.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_SHOWTIP;
         icon.uCallbackMessage = ICON_USED;
         icon.hIcon = picture;
-        let tip = if self.agents_are_stopped {
+        let tip = if self.shown.agents_are_stopped {
             format!("{}: agents are stopped", self.name)
         } else {
             self.name.clone()
@@ -323,6 +343,10 @@ impl Icon {
             ..Default::default()
         }
     }
+}
+
+pub fn icon_that_stays(size: i32) -> Option<isize> {
+    picture(size, false).ok().map(|icon| icon.0 as isize)
 }
 
 fn picture(size: i32, agents_are_stopped: bool) -> windows::core::Result<HICON> {

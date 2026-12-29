@@ -1,7 +1,7 @@
 use std::{io, time::Duration};
 
 use seam_core::{
-    Act, AgentName, ComputerId, ComputerName, CrossingSettings, Destination, Effect,
+    Act, Agent, AgentName, ComputerId, ComputerName, CrossingSettings, Destination, Effect,
     KeyCombination, LONGEST_REQUEST, LONGEST_SHORT_REQUEST, Layout, Look, Obstacle, Permission,
     Permissions, Presence, RealAct, Screenshot, Seen, Side,
 };
@@ -32,9 +32,10 @@ impl Program for App {
             | AppRequest::Look { .. }
             | AppRequest::Act { .. }
             | AppRequest::UseRealInput { .. } => LONGEST_REQUEST,
-            AppRequest::Check { .. } | AppRequest::Whereabouts => {
-                LONGEST_SHORT_REQUEST + Duration::from_secs(2)
-            }
+            AppRequest::Check { .. }
+            | AppRequest::Whereabouts
+            | AppRequest::ShowName { .. }
+            | AppRequest::StopAgents { .. } => LONGEST_SHORT_REQUEST + Duration::from_secs(2),
             _ => Duration::from_secs(3),
         }
     }
@@ -61,11 +62,20 @@ pub enum AppRequest {
     },
     Layout,
     ChangeLayout(LayoutChange),
+    ShowName {
+        computer: ComputerId,
+    },
     Sharing,
     TurnSharing {
         is_on: bool,
     },
     ChangeCrossing(CrossingChange),
+    ChangeConfig(ConfigChange),
+    Agents,
+    StopAgents {
+        everywhere: bool,
+    },
+    LetAgentsBack,
     Unpair {
         computer: ComputerId,
     },
@@ -112,6 +122,10 @@ pub enum AppReply {
     Unpaired(Result<bool, String>),
     Layout(Layout),
     LayoutChanged(Result<Layout, String>),
+    NameShown(Result<(), Obstacle>),
+    ConfigChanged(Result<(), String>),
+    Agents(AgentsHere),
+    AgentsStopped { not_on: Vec<ComputerName> },
     Sharing(Sharing),
     SharingTurned(Result<Sharing, String>),
     Check(Result<(), Obstacle>),
@@ -129,6 +143,20 @@ pub struct Sharing {
     pub main: Option<ComputerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConfigChange {
+    StopHotkey(KeyCombination),
+    IdleSeconds(u64),
+    StartAtSignIn(bool),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AgentsHere {
+    pub are_stopped: bool,
+    pub at_work: Vec<Agent>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -169,6 +197,7 @@ pub enum LayoutChange {
     TakeOut {
         computer: ComputerId,
     },
+    PutBack(Layout),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -199,6 +228,7 @@ pub struct ThisComputer {
     pub id: ComputerId,
     pub agents_are_stopped: bool,
     pub starts_at_sign_in: bool,
+    pub idle_seconds: u64,
     pub stop_hotkey: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stop_hotkey_problem: Option<String>,

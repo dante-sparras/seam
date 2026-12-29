@@ -19,6 +19,8 @@ use windows::{
 };
 
 pub const SERVICE_PROGRAM: &str = "seam-service.exe";
+pub const APP_PROGRAM: &str = "seam-app.exe";
+pub const WINDOW_PROGRAM: &str = "seam-window.exe";
 
 fn program_files() -> io::Result<PathBuf> {
     let path = unsafe { SHGetKnownFolderPath(&FOLDERID_ProgramFiles, KF_FLAG_DEFAULT, None) }?;
@@ -31,7 +33,7 @@ pub fn folder_only_administrators_can_change(instance: &Instance) -> io::Result<
     Ok(program_files()?.join("Seam").join(instance.to_string()))
 }
 
-pub fn is_service_program(process: u32) -> bool {
+pub fn is_a_program_of_seam_for_the_person(process: u32) -> bool {
     let Ok(process) = (unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, process) })
     else {
         return false;
@@ -49,5 +51,6 @@ pub fn is_service_program(process: u32) -> bool {
     let _ = unsafe { CloseHandle(process) };
     let path = String::from_utf16_lossy(&path[..length as usize]);
     let name = path.rsplit('\\').next().unwrap_or_default();
-    found.is_ok() && name.eq_ignore_ascii_case(SERVICE_PROGRAM)
+    let own = [SERVICE_PROGRAM, APP_PROGRAM, WINDOW_PROGRAM];
+    found.is_ok() && own.iter().any(|own| name.eq_ignore_ascii_case(own))
 }

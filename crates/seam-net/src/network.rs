@@ -746,6 +746,14 @@ impl Shared {
                 let pointer = self.this_computer.pointer_is_on();
                 return (Outcome::Reply(RemoteReply::Pointer(pointer)), Vec::new());
             }
+            RemoteRequest::StopAgents => {
+                self.this_computer.stop_agents();
+                return (Outcome::Reply(RemoteReply::Allowed), Vec::new());
+            }
+            RemoteRequest::ShowName => {
+                self.this_computer.show_name();
+                return (Outcome::Reply(RemoteReply::Allowed), Vec::new());
+            }
             RemoteRequest::Presence => {
                 let presence = self.this_computer.presence();
                 return (Outcome::Reply(RemoteReply::Presence(presence)), Vec::new());

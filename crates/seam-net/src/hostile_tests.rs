@@ -64,6 +64,10 @@ impl ThisComputer for Slow {
         Box::pin(async { Err(Obstacle::failed("not here")) })
     }
 
+    fn show_name(&self) {}
+
+    fn stop_agents(&self) {}
+
     fn share_clipboard(&self, _: ComputerId, _: crate::ClipboardRequest) -> Answering {
         Box::pin(std::future::ready(Err(Obstacle::NoAnswer)))
     }

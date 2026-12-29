@@ -46,7 +46,7 @@ impl fmt::Display for AgentName {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 pub struct Agent {
     pub name: AgentName,
     pub computer: ComputerId,
