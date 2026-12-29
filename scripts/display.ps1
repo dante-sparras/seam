@@ -148,6 +148,14 @@ namespace Seam
             SendNotifyMessageW(FindWindowW("SeamTray", name), IconUsed, (IntPtr)((300 << 16) | 300), (IntPtr)ContextMenu);
         }
 
+        [DllImport("user32")] static extern bool PostMessageW(IntPtr window, uint message, IntPtr first, IntPtr second);
+
+        public static void PressInTrayMenu(string name, byte key)
+        {
+            const uint KeyDown = 0x100;
+            PostMessageW(FindWindowW("SeamTray", name), KeyDown, (IntPtr)key, IntPtr.Zero);
+        }
+
         public static bool HasOpenMenu()
         {
             return IsWindowVisible(FindWindowW("#32768", null));

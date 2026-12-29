@@ -19,7 +19,7 @@ Run `seam start`, and look in the tray. Windows can hide new icons behind the ar
 
 ## Driving it with PowerShell
 
-The driver starts a copy from a terminal and ends everything that belongs to that terminal. It checks the reason when the port is taken, the registration at sign-in, the icon, and that another computer notices the end at once. In CI it also uses the menu of the icon. It does not sign out and in.
+The driver starts a copy from a terminal and ends everything that belongs to that terminal. It checks the reason when the port is taken, the registration at sign-in, the icon, and that another computer notices the end at once. In CI it also uses the menu of the icon, by sending keys to it, because Windows does not give it the keyboard without a real click. It does not sign out and in.
 
 ## Gotchas
 

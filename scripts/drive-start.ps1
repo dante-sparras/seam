@@ -70,13 +70,13 @@ try {
             Wait-Until 'menu of the tray icon open' { [Seam.Display]::HasOpenMenu() } -Seconds 3
             Start-Sleep -Milliseconds 300
             foreach ($key in $up, $up, $enter) {
-                [Seam.Display]::PressTogether($key)
+                [Seam.Display]::PressInTrayMenu($name, $key)
                 Start-Sleep -Milliseconds 100
             }
             Wait-Until "agents $expected after the menu of the tray icon" { (Get-Line 'Agents') -like $expected } -Seconds 5
         }
     }
-    else { Write-Output 'skip  the menu of the tray icon, because only CI may press keys' }
+    else { Write-Output 'skip  the menu of the tray icon, because it would open on the screen of the person' }
 
     if ($env:CI) {
         [Seam.Display]::OpenTrayMenu($name)
