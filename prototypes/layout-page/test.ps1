@@ -8,6 +8,11 @@ using System; using System.Runtime.InteropServices; using System.Threading;
 public static class Hand {
   [DllImport("user32")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32")] static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
+  [DllImport("user32")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint f);
+  [DllImport("user32")] static extern IntPtr WindowFromPoint(long p);
+  [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr w, uint f);
+  public static void KeepOnTop(IntPtr w) { SetWindowPos(w, (IntPtr)(-1), 0, 0, 0, 0, 0x13); }
+  public static bool IsUnder(IntPtr w, int x, int y) { return GetAncestor(WindowFromPoint(((long)y << 32) | (uint)x), 2) == w; }
   [DllImport("user32")] static extern bool PrintWindow(IntPtr w, IntPtr d, uint f);
   [DllImport("user32")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
   [DllImport("user32")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
@@ -24,6 +29,7 @@ function Open-Page([string] $Variant) {
     while ($process.MainWindowHandle -eq 0) { if ((Get-Date) -gt $deadline -or $process.HasExited) { throw "no window for $Variant" }; Start-Sleep -Milliseconds 50; $process.Refresh() }
     Start-Sleep -Milliseconds 1500
     $script:window = $A::FromHandle($process.MainWindowHandle)
+    if ($env:CI) { [Hand]::KeepOnTop($process.MainWindowHandle) }
 }
 function Find([string] $Id) {
     $found = $window.FindFirst('Descendants', [Windows.Automation.PropertyCondition]::new($A::AutomationIdProperty, $Id))
@@ -32,7 +38,13 @@ function Find([string] $Id) {
 }
 function Invoke-Button([string] $Id) { (Find $Id).GetCurrentPattern([Windows.Automation.InvokePattern]::Pattern).Invoke(); Start-Sleep -Milliseconds 600 }
 function Place([string] $Name) { $r = (Find "computer-$Name").Current.BoundingRectangle; [pscustomobject]@{ X = [int] $r.X; Y = [int] $r.Y; W = [int] $r.Width; H = [int] $r.Height } }
-function Expect([bool] $Holds, [string] $What) { if (-not $Holds) { throw "failed: $What" }; "ok  $What" }
+function Expect([bool] $Holds, [string] $What) {
+    if (-not $Holds) {
+        Save 'failed'
+        throw "failed: $What. DESKTOP $(Place 'DESKTOP') LAPTOP $(Place 'LAPTOP')"
+    }
+    "ok  $What"
+}
 function Save([string] $Name) {
     $r = $window.Current.BoundingRectangle; $b = [Drawing.Bitmap]::new([int] $r.Width, [int] $r.Height); $g = [Drawing.Graphics]::FromImage($b); $d = $g.GetHdc()
     [Hand]::Print($process.MainWindowHandle, $d); $g.ReleaseHdc($d); $b.Save((Join-Path $Pictures "$Name.png"))
@@ -46,6 +58,7 @@ foreach ($variant in 'A', 'B', 'C') {
     $desktop, $laptop = (Place 'DESKTOP'), (Place 'LAPTOP')
     Expect ([Math]::Abs($desktop.X + $desktop.W - $laptop.X) -le $slack) "$variant the laptop touches the right side of the desktop"
     if ($env:CI) {
+        Expect ([Hand]::IsUnder($process.MainWindowHandle, $laptop.X + $laptop.W / 2, $laptop.Y + $laptop.H / 2)) "$variant nothing covers the laptop"
         [Hand]::Drag($laptop.X + $laptop.W / 2, $laptop.Y + $laptop.H / 2, $desktop.X + $desktop.W / 3, $desktop.Y - $laptop.H)
         $desktop, $laptop = (Place 'DESKTOP'), (Place 'LAPTOP')
         Expect ([Math]::Abs($laptop.Y + $laptop.H - $desktop.Y) -le $slack) "$variant dragged onto the top of the desktop"
