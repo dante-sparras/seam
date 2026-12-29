@@ -1,6 +1,7 @@
 #![allow(unsafe_code)]
 
 use std::{
+    collections::{HashMap, hash_map::Entry},
     ffi::c_void,
     io,
     os::windows::ffi::OsStrExt,
@@ -13,21 +14,23 @@ use windows::{
     Win32::{
         Foundation::{CloseHandle, HANDLE, WAIT_TIMEOUT},
         Security::{
-            DuplicateTokenEx, SecurityImpersonation, SetTokenInformation, TOKEN_ALL_ACCESS,
-            TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY, TokenPrimary, TokenSessionId,
+            DuplicateTokenEx, SECURITY_ATTRIBUTES, SecurityImpersonation, SetTokenInformation,
+            TOKEN_ALL_ACCESS, TOKEN_ASSIGN_PRIMARY, TOKEN_DUPLICATE, TOKEN_QUERY, TokenPrimary,
+            TokenSessionId,
         },
         System::{
-            RemoteDesktop::{WTSGetActiveConsoleSessionId, WTSQueryUserToken},
+            RemoteDesktop::WTSQueryUserToken,
             Threading::{
-                CREATE_NO_WINDOW, CreateProcessAsUserW, GetCurrentProcess, OpenProcessToken,
-                PROCESS_INFORMATION, STARTUPINFOW, TerminateProcess, WaitForSingleObject,
+                CREATE_NO_WINDOW, CreateEventW, CreateProcessAsUserW, GetCurrentProcess, INFINITE,
+                OpenProcessToken, PROCESS_INFORMATION, STARTUPINFOW, SetEvent, TerminateProcess,
+                WaitForSingleObject,
             },
         },
     },
     core::{HSTRING, PWSTR},
 };
 
-const NO_SESSION: u32 = u32::MAX;
+const TIME_TO_LET_GO: u32 = 1_000;
 
 struct Owned(HANDLE);
 
@@ -41,12 +44,12 @@ impl Drop for Owned {
 
 struct Lent {
     process: Owned,
-    session: u32,
+    ending: Owned,
 }
 
 pub struct Lender {
     instance: Instance,
-    lent: Mutex<Option<Lent>>,
+    lent: Mutex<HashMap<u32, Lent>>,
 }
 
 impl Lender {
@@ -57,22 +60,20 @@ impl Lender {
         }
     }
 
-    pub fn lend(&self) -> Result<String, String> {
-        let session = unsafe { WTSGetActiveConsoleSessionId() };
-        if session == NO_SESSION {
-            return Err("nobody is at this computer".to_owned());
-        }
+    pub fn lend(&self, session: u32) -> Result<String, String> {
         let mut lent = self.lent.lock().unwrap_or_else(PoisonError::into_inner);
-        let is_running = lent
-            .as_ref()
-            .is_some_and(|lent| lent.session == session && lent.is_running());
-        if !is_running {
-            drop(lent.take());
+        lent.retain(|_, lent| lent.is_running());
+        if let Entry::Vacant(free) = lent.entry(session) {
             let started = start(&self.instance, session).map_err(|error| error.to_string())?;
-            *lent = Some(started);
+            free.insert(started);
         }
         Ok(hands_path(&self.instance, session))
     }
+}
+
+pub fn wait_for_the_end(ending: isize) {
+    let ending = HANDLE(ending as *mut c_void);
+    unsafe { WaitForSingleObject(ending, INFINITE) };
 }
 
 impl Lent {
@@ -84,7 +85,11 @@ impl Lent {
 
 impl Drop for Lent {
     fn drop(&mut self) {
-        let _ = unsafe { TerminateProcess(self.process.0, 0) };
+        let _ = unsafe { SetEvent(self.ending.0) };
+        let waited = unsafe { WaitForSingleObject(self.process.0, TIME_TO_LET_GO) };
+        if waited == WAIT_TIMEOUT {
+            let _ = unsafe { TerminateProcess(self.process.0, 0) };
+        }
     }
 }
 
@@ -94,10 +99,19 @@ fn start(instance: &Instance, session: u32) -> io::Result<Lent> {
     let person = Owned(person);
     let person = account_of_token(person.0.0)?;
 
+    let inherited = SECURITY_ATTRIBUTES {
+        nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
+        bInheritHandle: true.into(),
+        ..Default::default()
+    };
+    let ending = unsafe { CreateEventW(Some(&inherited), true, false, None) }?;
+    let ending = Owned(ending);
     let program = std::env::current_exe()?;
     let line = format!(
-        "\"{}\" hands --instance {instance} --session {session} --person {person}",
-        program.display()
+        "\"{}\" hands --instance {instance} --session {session} --person {person} \
+         --ending {}",
+        program.display(),
+        ending.0.0 as isize
     );
     let mut line: Vec<u16> = std::ffi::OsStr::new(&line)
         .encode_wide()
@@ -118,7 +132,7 @@ fn start(instance: &Instance, session: u32) -> io::Result<Lent> {
             Some(PWSTR(line.as_mut_ptr())),
             None,
             None,
-            false,
+            true,
             CREATE_NO_WINDOW,
             None,
             None,
@@ -129,7 +143,7 @@ fn start(instance: &Instance, session: u32) -> io::Result<Lent> {
     drop(Owned(started.hThread));
     Ok(Lent {
         process: Owned(started.hProcess),
-        session,
+        ending,
     })
 }
 

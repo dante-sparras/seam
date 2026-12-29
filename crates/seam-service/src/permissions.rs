@@ -5,6 +5,11 @@ use windows_registry::LOCAL_MACHINE;
 
 use crate::question::person_says_yes;
 
+const CAPTURE_QUESTION: &str = "Let the mouse and keyboard of this computer cross to your other computers also while a \
+     program that runs as administrator is in front?\n\nSeam's service then takes over the mouse \
+     and keyboard here for Seam. Any program of yours could ask it for the same, and see what you \
+     type in such programs. Say yes only if you trust the programs you run.";
+
 pub fn allow(
     instance: &Instance,
     computer: ComputerId,
@@ -35,6 +40,23 @@ pub fn deny(
         changeable.change(Change::Deny, *permission)?;
     }
     Ok(())
+}
+
+pub fn let_capture(instance: &Instance) -> anyhow::Result<()> {
+    let store = PermissionStore::of(instance);
+    store
+        .change_capture(Change::Deny)
+        .context("cannot change permissions. Run this as an administrator")?;
+    if !person_says_yes(CAPTURE_QUESTION) {
+        bail!("the person said no");
+    }
+    Ok(store.change_capture(Change::Allow)?)
+}
+
+pub fn stop_capture(instance: &Instance) -> anyhow::Result<()> {
+    PermissionStore::of(instance)
+        .change_capture(Change::Deny)
+        .context("cannot change permissions. Run this as an administrator")
 }
 
 fn question(computer: ComputerId, name: &ComputerName, permissions: &[Permission]) -> String {

@@ -5,17 +5,18 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
         atomic::{AtomicU64, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
-use seam_core::{ComputerId, CrossingSettings, Instance, Layout, Permission, PermissionStore};
+use seam_core::{ComputerId, CrossingSettings, Instance, Layout, PermissionStore};
 use seam_input::PersonWatch;
 use seam_ipc::{
-    Endpoint, ServiceReply, ServiceRequest, ask, borrow_hands, read_message, write_message,
+    Endpoint, ServiceReply, ServiceRequest, ask, borrow_hands, current_session, read_message,
+    write_message,
 };
 use seam_net::{Identity, Network, Sealed, ShareStream};
 use seam_share::{
-    News, Order, Packets, Reach, ToMain, ToOther, packed, program_that_shares_the_mouse,
+    News, Order, Packets, Reach, Rules, ToMain, ToOther, packed, program_that_shares_the_mouse,
 };
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel},
@@ -28,6 +29,7 @@ use crate::choices::SharedChoices;
 const PAUSE_BETWEEN_LOOKS: Duration = Duration::from_secs(1);
 const PAUSE_BETWEEN_TRIES: Duration = Duration::from_secs(2);
 const PAUSE_BETWEEN_LOOKS_FOR_RIVALS: Duration = Duration::from_secs(3);
+const PAUSE_BEFORE_ASKING_THE_SERVICE_AGAIN: Duration = Duration::from_secs(10);
 const TIME_TO_PROVE: Duration = Duration::from_secs(5);
 const TIME_FOR_THE_HELPER_TO_START: Duration = Duration::from_secs(3);
 
@@ -44,7 +46,9 @@ pub struct Sharing {
 
 #[derive(Default)]
 struct State {
+    session: u64,
     reach: Option<UnboundedSender<Order>>,
+    ask_the_service_again_at: Option<Instant>,
     arranged: Option<(Arc<Layout>, CrossingSettings)>,
     is_locked: bool,
     is_capturing: bool,
@@ -80,8 +84,24 @@ impl State {
             self.is_capturing = false;
             self.order(Order::Capture(false));
         }
-        self.talks.clear();
-        self.others.clear();
+        let all: Vec<_> = self.talks.keys().copied().collect();
+        self.end_talks(&all);
+    }
+
+    fn end_talks(&mut self, with: &[ComputerId]) {
+        for computer in with {
+            self.talks.remove(computer);
+            self.others.remove(computer);
+            self.order(Order::Gone(*computer));
+        }
+    }
+
+    fn start_over(&mut self) {
+        *self = Self {
+            session: self.session + 1,
+            rival: self.rival,
+            ..Self::default()
+        };
     }
 }
 
@@ -163,48 +183,74 @@ impl Sharing {
 
     fn let_go(&self) {
         let mut state = self.state();
-        state.stop_capturing();
-        state.reach = None;
-        state.arranged = None;
-        state.lines.clear();
+        if state.reach.is_some() {
+            state.start_over();
+            self.person.is_at_another_computer(false);
+        }
         state.problem = None;
     }
 
+    fn may_use_the_service(&self) -> bool {
+        let is_main = self.choices.current().borrow().layout.main == Some(self.own);
+        !is_main || PermissionStore::of(&self.instance).may_capture()
+    }
+
     async fn reach_out(self: &Arc<Self>) {
-        if self.state().reach.is_some() {
+        let may_use_the_service = self.may_use_the_service();
+        let has_reach = {
+            let state = self.state();
+            let is_away = state.pointer_is_on.is_some_and(|on| on != self.own);
+            let is_too_early = state
+                .ask_the_service_again_at
+                .is_some_and(|again| Instant::now() < again);
+            let is_as_wanted = state.is_lent_by_the_service == may_use_the_service;
+            let must_wait = !state.is_lent_by_the_service && (is_too_early || is_away);
+            if state.reach.is_some() && (is_as_wanted || must_wait) {
+                return;
+            }
+            state.reach.is_some()
+        };
+        let lent = if may_use_the_service {
+            self.borrow_from_the_service().await
+        } else {
+            None
+        };
+        let again = Instant::now() + PAUSE_BEFORE_ASKING_THE_SERVICE_AGAIN;
+        if has_reach && may_use_the_service && lent.is_none() {
+            self.state().ask_the_service_again_at = Some(again);
             return;
         }
         let (orders, obeyed) = unbounded_channel();
         let (told, news) = unbounded_channel();
-        let lent = self.borrow_from_the_service().await;
-        let is_lent = lent.is_some();
+        let session = {
+            let mut state = self.state();
+            state.start_over();
+            state.reach = Some(orders);
+            state.is_lent_by_the_service = lent.is_some();
+            state.ask_the_service_again_at = Some(again);
+            state.session
+        };
+        self.person.is_at_another_computer(false);
         match lent {
             Some(pipe) => {
                 tokio::spawn(pass_on(pipe, obeyed, told));
             }
             None => {
-                let permissions = PermissionStore::of(&self.instance);
-                let reach = Reach::new(told, move |computer| {
-                    permissions
-                        .permissions_of(computer)
-                        .contains(&Permission::Share)
-                });
+                let reach = Reach::new(told, Rules::for_the_app(&self.instance));
                 tokio::spawn(reach.follow(obeyed));
             }
         }
-        {
-            let mut state = self.state();
-            state.reach = Some(orders);
-            state.is_lent_by_the_service = is_lent;
-        }
-        tokio::spawn(Arc::clone(self).hear(news));
+        tokio::spawn(Arc::clone(self).hear(session, news));
     }
 
     async fn borrow_from_the_service(
         &self,
     ) -> Option<tokio::net::windows::named_pipe::NamedPipeClient> {
+        let session = current_session().ok()?;
         let service = Endpoint::service(&self.instance);
-        let answer = ask(&service, &ServiceRequest::LendHands).await.ok()?;
+        let answer = ask(&service, &ServiceRequest::LendHands { session })
+            .await
+            .ok()?;
         let ServiceReply::Hands(Ok(path)) = answer.reply else {
             return None;
         };
@@ -214,7 +260,10 @@ impl Sharing {
         let waiting = async {
             loop {
                 match borrow_hands(&path) {
-                    Ok(pipe) => return Some(pipe),
+                    Ok(mut pipe) => {
+                        let greeting = read_message::<News>(&mut pipe).await;
+                        return matches!(greeting, Ok(News::Hello)).then_some(pipe);
+                    }
                     Err(error) if error.kind() == io::ErrorKind::PermissionDenied => return None,
                     Err(_) => sleep(Duration::from_millis(50)).await,
                 }
@@ -223,13 +272,19 @@ impl Sharing {
         timeout(TIME_FOR_THE_HELPER_TO_START, waiting).await.ok()?
     }
 
-    async fn hear(self: Arc<Self>, mut news: UnboundedReceiver<News>) {
+    async fn hear(self: Arc<Self>, session: u64, mut news: UnboundedReceiver<News>) {
         while let Some(news) = news.recv().await {
             let mut state = self.state();
+            if state.session != session {
+                return;
+            }
             match news {
+                News::Hello => {}
                 News::Send { to, message } => {
-                    if let Some(other) = state.others.get(&to) {
-                        let _ = other.send(message);
+                    let other = state.others.get(&to);
+                    let is_sent = other.is_some_and(|other| other.send(message).is_ok());
+                    if !is_sent {
+                        state.order(Order::Gone(to));
                     }
                 }
                 News::PointerIsOn(on) => {
@@ -253,12 +308,10 @@ impl Sharing {
             }
         }
         let mut state = self.state();
-        state.reach = None;
-        state.arranged = None;
-        state.pointer_is_on = None;
-        state.lines.clear();
-        state.stop_capturing();
-        self.person.is_at_another_computer(false);
+        if state.session == session {
+            state.start_over();
+            self.person.is_at_another_computer(false);
+        }
     }
 
     fn start_or_stop_capturing(self: &Arc<Self>) {
@@ -288,11 +341,17 @@ impl Sharing {
             state.order(Order::Capture(true));
         }
         let pointer_is_on = state.pointer_is_on;
-        state.talks.retain(|computer, talk| {
-            let has_a_newer_link = self.network.link_to(*computer) != talk.link;
-            let is_there = pointer_is_on == Some(*computer);
-            !talk.task.is_finished() && (is_there || !has_a_newer_link)
-        });
+        let ended: Vec<_> = state
+            .talks
+            .iter()
+            .filter(|(computer, talk)| {
+                let has_a_newer_link = self.network.link_to(**computer) != talk.link;
+                let is_there = pointer_is_on == Some(**computer);
+                talk.task.is_finished() || (has_a_newer_link && !is_there)
+            })
+            .map(|(computer, _)| *computer)
+            .collect();
+        state.end_talks(&ended);
         for computer in self.network.computers() {
             let is_wanted = computer.connected && layout.computers.contains_key(&computer.id);
             if is_wanted && !state.talks.contains_key(&computer.id) {

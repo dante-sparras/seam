@@ -182,10 +182,13 @@ try {
         Assert-Equal '1919,540' ([Seam.Display]::PointerPlace()) 'pointer at the edge while an administrator program is in front, without the service'
 
         & $service install --instance $desktop
-        $null = & $seam sharing off --instance $desktop
-        Start-Sleep -Seconds 3
-        $null = & $seam sharing on --instance $desktop
-        Wait-Until 'service lending its hands to the desktop' { Test-Reach $desktop } -Seconds 8
+        Start-Sleep -Seconds 13
+        Assert-Equal $false (Test-Reach $desktop) 'reach of the main computer without an approval there'
+        $refused = Invoke-Question @('sharing', 'on', '--administrator-programs', '--instance', $desktop) $false
+        Assert-Equal $true ($refused.Exit -ne 0 -and $refused.Question -match 'see what you type in such programs') 'saying no to capturing'
+        $approved = Invoke-Question @('sharing', 'on', '--administrator-programs', '--instance', $desktop) $true
+        Assert-Equal 0 $approved.Exit 'approving capturing'
+        Wait-Until 'service lending its hands to the desktop' { Test-Reach $desktop } -Seconds 15
         Start-Sleep -Seconds 4
         [Seam.Display]::Focus([IntPtr] (Read-Report $report).handle)
         Send-ToLaptop
@@ -199,6 +202,18 @@ try {
         Move-Mouse 300 540
         Move-Mouse 0 540
         Wait-Until 'shared pointer back from the administrator program' { (Get-PointerComputer $desktop) -eq $desktop } -Seconds 3
+
+        Send-ToLaptop
+        [Seam.Display]::HoldKey($shift, $true)
+        Start-Sleep -Milliseconds 200
+        Stop-Service -Name "Seam-$laptop"
+        Wait-Until 'helper gone with its service' { -not (Get-CimInstance Win32_Process -Filter "Name = 'seam-service.exe'" | Where-Object CommandLine -Match " hands --instance $laptop ") } -Seconds 5
+        Wait-Until 'laptop going on without the service' { -not (Test-Reach $laptop) } -Seconds 5
+        [Seam.Display]::HoldKey($shift, $false)
+        Start-Sleep -Milliseconds 300
+        Assert-Equal $false ([Seam.Display]::IsHeld($shift)) 'shift left down by the helper'
+        Start-Service -Name "Seam-$laptop"
+        Wait-Until 'laptop using the service again by itself' { Test-Reach $laptop } -Seconds 20
 
         $null = & $seam sharing off --instance $desktop
         Wait-Until 'helpers gone when sharing is off' { -not (Get-CimInstance Win32_Process -Filter "Name = 'seam-service.exe'" | Where-Object CommandLine -Match ' hands ') } -Seconds 15

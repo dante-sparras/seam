@@ -175,7 +175,7 @@ pub enum LayoutChange {
 #[serde(rename_all = "snake_case")]
 pub enum ServiceRequest {
     Status,
-    LendHands,
+    LendHands { session: u32 },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

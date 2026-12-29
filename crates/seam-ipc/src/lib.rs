@@ -13,4 +13,4 @@ pub use message::{
     Service, ServiceReply, ServiceRequest, Sharing, Status, ThisComputer, Whereabouts,
 };
 pub use server::{BindError, Listener};
-pub use win32::{Account, account_of_process, account_of_token, current_account};
+pub use win32::{Account, account_of_process, account_of_token, current_account, current_session};

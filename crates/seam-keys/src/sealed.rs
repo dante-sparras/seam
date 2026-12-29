@@ -78,7 +78,9 @@ impl Sealed {
     pub fn open(&mut self, mut bytes: &[u8]) -> io::Result<Vec<u8>> {
         let mut opened = Vec::new();
         while !bytes.is_empty() {
-            self.0.read_tls(&mut bytes)?;
+            if self.0.read_tls(&mut bytes)? == 0 {
+                return Err(io::ErrorKind::ConnectionAborted.into());
+            }
             self.0.process_new_packets().map_err(io::Error::other)?;
             match self.0.reader().read_to_end(&mut opened) {
                 Err(error) if error.kind() != io::ErrorKind::WouldBlock => return Err(error),
@@ -146,6 +148,22 @@ mod tests {
 
             assert!(hands.open(&bytes).is_err());
         }
+    }
+
+    #[test]
+    fn nothing_is_read_after_the_sealer_said_goodbye() {
+        let folder = tempfile::tempdir().unwrap();
+        let identity = Identity::load_or_create(folder.path()).unwrap();
+        let (mut main, mut hands) = (
+            Sealed::by(&identity).unwrap(),
+            Sealed::for_anyone().unwrap(),
+        );
+        meet(&mut main, &mut hands);
+        main.0.send_close_notify();
+        let mut bytes = main.to_send().unwrap();
+        bytes.extend([0; 40_000]);
+
+        assert!(hands.open(&bytes).is_err());
     }
 
     #[test]

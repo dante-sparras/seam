@@ -5,10 +5,13 @@ use std::{
     time::Duration,
 };
 
-use seam_core::{ComputerId, CrossingSettings, KeyCombination, Layout, Modifier};
+use seam_core::{
+    ComputerId, CrossingSettings, DeskMonitor, Instance, KeyCombination, Layout, Modifier,
+    Permission, PermissionStore,
+};
 use seam_input::virtual_key_of;
 use seam_keys::Sealed;
-use seam_screen::{PhysicalPixels, is_ordinary_desktop_shown};
+use seam_screen::{PhysicalPixels, is_ordinary_desktop_shown, monitors_on_the_desk};
 use serde::{Deserialize, Serialize};
 use tokio::{
     sync::mpsc::{UnboundedReceiver, UnboundedSender},
@@ -18,7 +21,7 @@ use tokio::{
 use crate::{
     capture::Capture,
     main_side::{Effect, Keys, MainSide},
-    other_side::OtherSide,
+    other_side::{Act, OtherSide},
     packets::{Packets, packed},
     windows_input::{Hands, pointer},
     wire::{Spot, ToMain, ToOther},
@@ -56,6 +59,7 @@ pub enum Order {
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub enum News {
+    Hello,
     Send { to: ComputerId, message: ToOther },
     PointerIsOn(Option<ComputerId>),
     Reply { line: u64, bytes: Vec<u8> },
@@ -64,17 +68,49 @@ pub enum News {
     Locked(bool),
 }
 
-type MayShare = Box<dyn Fn(ComputerId) -> bool + Send>;
+pub struct Rules {
+    may_share: Box<dyn Fn(ComputerId) -> bool + Send>,
+    may_capture: Box<dyn Fn() -> bool + Send>,
+    own_monitors: Box<dyn Fn() -> Option<Vec<DeskMonitor>> + Send>,
+}
+
+impl Rules {
+    pub fn for_the_app(instance: &Instance) -> Self {
+        Self {
+            may_share: may_share_with(instance),
+            may_capture: Box::new(|| true),
+            own_monitors: Box::new(|| None),
+        }
+    }
+
+    pub fn for_the_service(instance: &Instance) -> Self {
+        let approved = PermissionStore::of(instance);
+        Self {
+            may_share: may_share_with(instance),
+            may_capture: Box::new(move || approved.may_capture()),
+            own_monitors: Box::new(|| monitors_on_the_desk().ok()),
+        }
+    }
+}
+
+fn may_share_with(instance: &Instance) -> Box<dyn Fn(ComputerId) -> bool + Send> {
+    let approved = PermissionStore::of(instance);
+    Box::new(move |computer| {
+        let may = approved.permissions_of(computer);
+        may.contains(&Permission::Share)
+    })
+}
 
 pub struct Reach {
     news: UnboundedSender<News>,
-    may_share: MayShare,
+    rules: Rules,
     own: Option<ComputerId>,
     layout: Layout,
     crossing: CrossingSettings,
     capturing: Option<Capturing>,
     lines: HashMap<u64, Line>,
     shows_the_secure_desktop: bool,
+    owed: Vec<(Hands, Vec<Act>)>,
 }
 
 struct Capturing {
@@ -91,19 +127,17 @@ struct Line {
 }
 
 impl Reach {
-    pub fn new(
-        news: UnboundedSender<News>,
-        may_share: impl Fn(ComputerId) -> bool + Send + 'static,
-    ) -> Self {
+    pub fn new(news: UnboundedSender<News>, rules: Rules) -> Self {
         Self {
             news,
-            may_share: Box::new(may_share),
+            rules,
             own: None,
             layout: Layout::default(),
             crossing: CrossingSettings::default(),
             capturing: None,
             lines: HashMap::new(),
             shows_the_secure_desktop: false,
+            owed: Vec::new(),
         }
     }
 
@@ -128,6 +162,12 @@ impl Reach {
                 crossing,
             } => {
                 self.own = Some(own);
+                let mut layout = layout;
+                if let Some(monitors) = (self.rules.own_monitors)()
+                    && let Some(placed) = layout.computers.get_mut(&own)
+                {
+                    placed.monitors = monitors;
+                }
                 self.layout = layout.clone();
                 self.crossing = crossing;
                 for line in self.lines.values_mut() {
@@ -180,6 +220,10 @@ impl Reach {
         let (Some(own), None) = (self.own, &self.capturing) else {
             return;
         };
+        if !(self.rules.may_capture)() {
+            let problem = "nobody approved it on this computer";
+            return self.tell(News::CannotCapture(problem.to_owned()));
+        }
         let main = Arc::new(Mutex::new(MainSide::new(own)));
         {
             let mut main = lock(&main);
@@ -238,6 +282,7 @@ impl Reach {
 
     fn receive(&mut self, id: u64, bytes: &[u8]) -> io::Result<()> {
         let refused = || io::Error::from(io::ErrorKind::PermissionDenied);
+        self.shows_the_secure_desktop = !is_ordinary_desktop_shown();
         let line = self.lines.get_mut(&id).ok_or_else(refused)?;
         let opened = line.sealed.open(bytes)?;
         if line.from.is_none()
@@ -245,7 +290,7 @@ impl Reach {
         {
             let is_welcome = self.layout.main == Some(from)
                 && !self.shows_the_secure_desktop
-                && (self.may_share)(from);
+                && (self.rules.may_share)(from);
             if !is_welcome {
                 return Err(refused());
             }
@@ -272,6 +317,14 @@ impl Reach {
 
     fn check_permissions(&mut self) {
         self.shows_the_secure_desktop = !is_ordinary_desktop_shown();
+        if !self.shows_the_secure_desktop {
+            for (mut hands, releases) in std::mem::take(&mut self.owed) {
+                hands.perform(releases);
+            }
+        }
+        if self.capturing.is_some() && !(self.rules.may_capture)() {
+            self.stop_capturing();
+        }
         let unwelcome: Vec<_> = self
             .lines
             .iter()
@@ -279,7 +332,7 @@ impl Reach {
                 line.from.is_some_and(|from| {
                     self.shows_the_secure_desktop
                         || self.layout.main != Some(from)
-                        || !(self.may_share)(from)
+                        || !(self.rules.may_share)(from)
                 })
             })
             .map(|(id, _)| *id)
@@ -296,7 +349,12 @@ impl Reach {
 
     fn close(&mut self, line: u64) {
         if let Some(mut line) = self.lines.remove(&line) {
-            line.hands.perform(line.other.let_go());
+            let releases = line.other.let_go();
+            if is_ordinary_desktop_shown() {
+                line.hands.perform(releases);
+            } else if !releases.is_empty() {
+                self.owed.push((line.hands, releases));
+            }
         }
     }
 
@@ -389,7 +447,12 @@ mod tests {
 
     fn reach(may: bool, layout: Layout) -> (Reach, UnboundedReceiver<News>) {
         let (sender, news) = unbounded_channel();
-        let mut reach = Reach::new(sender, move |_| may);
+        let rules = Rules {
+            may_share: Box::new(move |_| may),
+            may_capture: Box::new(|| false),
+            own_monitors: Box::new(|| Some(vec![monitor(1, 0, (800, 600), (0, 200, 150))])),
+        };
+        let mut reach = Reach::new(sender, rules);
         reach.obey(Order::Arrange {
             own: LAPTOP,
             layout,
@@ -442,5 +505,22 @@ mod tests {
         });
 
         assert!(open.lines.is_empty());
+    }
+
+    #[test]
+    fn nothing_is_captured_without_an_approval_on_this_computer() {
+        let (mut reach, mut news) = reach(true, desk());
+        reach.obey(Order::Capture(true));
+
+        assert!(reach.capturing.is_none());
+        assert!(matches!(news.try_recv(), Ok(News::CannotCapture(_))));
+    }
+
+    #[test]
+    fn it_looks_at_the_monitors_itself_instead_of_believing_the_layout() {
+        let (reach, _news) = reach(true, desk());
+        let width = reach.layout.computers[&LAPTOP].monitors[0].monitor.width;
+
+        assert_eq!(width, 800);
     }
 }

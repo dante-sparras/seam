@@ -35,6 +35,7 @@ pub struct OtherSide {
     held: Vec<Stroke>,
     buttons: BTreeSet<Button>,
     gate: Gate,
+    was_held_by_a_program: bool,
 }
 
 impl OtherSide {
@@ -47,6 +48,7 @@ impl OtherSide {
             held: Vec::new(),
             buttons: BTreeSet::new(),
             gate: Gate::default(),
+            was_held_by_a_program: false,
         }
     }
 
@@ -119,7 +121,11 @@ impl OtherSide {
         if (right, down) == (0, 0) {
             return Vec::new();
         }
-        if pointer.is_held_by_a_program {
+        let was_held = std::mem::replace(
+            &mut self.was_held_by_a_program,
+            pointer.is_held_by_a_program,
+        );
+        if pointer.is_held_by_a_program && was_held {
             return vec![Act::Push { right, down }];
         }
         let to = (
@@ -133,7 +139,7 @@ impl OtherSide {
         let (x, y) = self.kept_on_a_monitor(layout, to);
         let mut acts = vec![Act::PointTo { x, y }];
         match beyond_the_edge(layout, self.own, to, is_in) {
-            Some((next, at)) if self.buttons.is_empty() => {
+            Some((next, at)) if self.buttons.is_empty() && !pointer.is_held_by_a_program => {
                 if self.gate.opens(pointer.now) {
                     acts.push(Act::Tell(ToMain::Reached {
                         visit: self.visit,
@@ -263,13 +269,27 @@ mod tests {
             is_held_by_a_program: true,
             now: 1_000,
         };
-        assert_eq!(
-            laptop.receive(step(), &desk(), held),
-            [Act::Push {
-                right: -15,
-                down: 0
-            }]
-        );
+        let push = Act::Push {
+            right: -15,
+            down: 0,
+        };
+        laptop.receive(step(), &desk(), held);
+        assert_eq!(laptop.receive(step(), &desk(), held), [push]);
+    }
+
+    #[test]
+    fn the_first_step_after_typing_hid_the_pointer_is_as_long_as_every_other() {
+        let step = ToOther::Move {
+            right: 2_000,
+            down: 0,
+        };
+        let shown = entered().receive(step.clone(), &desk(), at(500, 800));
+        let hidden = Pointer {
+            is_held_by_a_program: true,
+            ..at(500, 800)
+        };
+
+        assert_eq!(entered().receive(step, &desk(), hidden), shown);
     }
 
     #[test]

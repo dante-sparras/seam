@@ -6,7 +6,7 @@ mod registration;
 mod windows_service_host;
 
 use anyhow::Context;
-use clap::{Args, Parser, Subcommand};
+use clap::{Args, Parser, Subcommand, ValueEnum};
 use lend::Lender;
 use seam_core::{ComputerId, ComputerName, Instance, Permission};
 use seam_ipc::{Account, Endpoint, Listener, ServiceReply, ServiceRequest, Status};
@@ -44,6 +44,13 @@ enum Command {
         #[command(flatten)]
         subject: Subject,
     },
+    #[command(
+        about = "Ask the person to let the mouse and keyboard here cross while a program that runs as administrator is in front"
+    )]
+    Capture {
+        #[arg(value_enum)]
+        turn: Turn,
+    },
     #[command(hide = true)]
     Run,
     #[command(
@@ -55,7 +62,15 @@ enum Command {
         session: u32,
         #[arg(long)]
         person: Account,
+        #[arg(long)]
+        ending: isize,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum Turn {
+    On,
+    Off,
 }
 
 #[derive(Args)]
@@ -80,11 +95,17 @@ fn main() -> anyhow::Result<()> {
         Command::Deny { subject } => {
             permissions::deny(&instance, subject.computer, &subject.permissions)
         }
-        Command::Hands { session, person } => {
+        Command::Capture { turn: Turn::On } => permissions::let_capture(&instance),
+        Command::Capture { turn: Turn::Off } => permissions::stop_capture(&instance),
+        Command::Hands {
+            session,
+            person,
+            ending,
+        } => {
             let runtime = tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()?;
-            runtime.block_on(hands::lend(&instance, session, &person))
+            runtime.block_on(hands::lend_until(ending, &instance, session, &person))
         }
         Command::Run => windows_service_host::run(&instance),
     }
@@ -115,7 +136,7 @@ fn run_until(
 
 fn handle(lender: &Lender, request: ServiceRequest) -> ServiceReply {
     match request {
-        ServiceRequest::LendHands => ServiceReply::Hands(lender.lend()),
+        ServiceRequest::LendHands { session } => ServiceReply::Hands(lender.lend(session)),
         ServiceRequest::Status => {
             ServiceReply::Status(Status::of_this_process(env!("CARGO_PKG_VERSION")))
         }

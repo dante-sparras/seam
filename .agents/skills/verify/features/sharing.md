@@ -14,7 +14,7 @@ The person moves one mouse and keyboard from computer to computer by pushing the
 - Nothing crosses while a button is held, or while a program holds or hides the pointer, as games and 3D views do.
 - `seam computers` says which computer has the shared pointer. The person counts as active there, so agents can use the real mouse of the main computer meanwhile.
 - The stop hotkey stops agents on the computer that has the pointer.
-- With Seam's service installed on both, it also works in programs that run as administrator. `seam sharing` says when it does not.
+- With Seam's service installed on both, it also works in programs that run as administrator. The main computer needs an approval for that: `seam sharing on --administrator-programs`. `seam sharing` says when it does not work.
 - When the other computer is lost, the pointer comes home to the middle, and no key stays down.
 
 ## How to get to it (user POV)

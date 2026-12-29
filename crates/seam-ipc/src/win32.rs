@@ -17,8 +17,12 @@ use windows::{
             SECURITY_ATTRIBUTES, TOKEN_QUERY, TOKEN_USER, TokenUser,
         },
         Storage::FileSystem::{FILE_APPEND_DATA, FILE_GENERIC_READ, FILE_GENERIC_WRITE},
-        System::Threading::{
-            GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+        System::{
+            RemoteDesktop::ProcessIdToSessionId,
+            Threading::{
+                GetCurrentProcess, GetCurrentProcessId, OpenProcess, OpenProcessToken,
+                PROCESS_QUERY_LIMITED_INFORMATION,
+            },
         },
     },
     core::{HSTRING, PWSTR},
@@ -78,6 +82,12 @@ impl Drop for OwnedHandle {
 
 pub fn current_account() -> io::Result<Account> {
     account_of(unsafe { GetCurrentProcess() })
+}
+
+pub fn current_session() -> io::Result<u32> {
+    let mut session = 0;
+    unsafe { ProcessIdToSessionId(GetCurrentProcessId(), &mut session) }?;
+    Ok(session)
 }
 
 pub fn account_of_process(process: u32) -> io::Result<Account> {
