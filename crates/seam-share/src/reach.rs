@@ -71,15 +71,17 @@ pub enum News {
 pub struct Rules {
     may_share: Box<dyn Fn(ComputerId) -> bool + Send>,
     may_capture: Box<dyn Fn() -> bool + Send>,
-    own_monitors: Box<dyn Fn() -> Option<Vec<DeskMonitor>> + Send>,
+    own_monitors: Option<LookAtMonitors>,
 }
+
+type LookAtMonitors = Box<dyn Fn() -> Option<Vec<DeskMonitor>> + Send>;
 
 impl Rules {
     pub fn for_the_app(instance: &Instance) -> Self {
         Self {
             may_share: may_share_with(instance),
             may_capture: Box::new(|| true),
-            own_monitors: Box::new(|| None),
+            own_monitors: None,
         }
     }
 
@@ -88,7 +90,7 @@ impl Rules {
         Self {
             may_share: may_share_with(instance),
             may_capture: Box::new(move || approved.may_capture()),
-            own_monitors: Box::new(|| monitors_on_the_desk().ok()),
+            own_monitors: Some(Box::new(|| monitors_on_the_desk().ok())),
         }
     }
 }
@@ -110,6 +112,7 @@ pub struct Reach {
     capturing: Option<Capturing>,
     lines: HashMap<u64, Line>,
     shows_the_secure_desktop: bool,
+    knows_its_monitors: bool,
     owed: Vec<(Hands, Vec<Act>)>,
 }
 
@@ -137,6 +140,7 @@ impl Reach {
             capturing: None,
             lines: HashMap::new(),
             shows_the_secure_desktop: false,
+            knows_its_monitors: false,
             owed: Vec::new(),
         }
     }
@@ -161,21 +165,22 @@ impl Reach {
                 layout,
                 crossing,
             } => {
-                self.own = Some(own);
-                let mut layout = layout;
-                if let Some(monitors) = (self.rules.own_monitors)()
-                    && let Some(placed) = layout.computers.get_mut(&own)
-                {
-                    placed.monitors = monitors;
+                let is_someone_else = self.own.is_some_and(|before| before != own);
+                if is_someone_else {
+                    return;
                 }
-                self.layout = layout.clone();
+                self.own = Some(own);
+                self.layout = layout;
+                self.look_at_its_monitors();
+                let layout = self.layout.clone();
                 self.crossing = crossing;
                 for line in self.lines.values_mut() {
                     line.other.follow(&self.crossing);
                 }
                 self.act(|main| {
-                    main.follow(&self.crossing, keys_of);
-                    main.arrange(layout)
+                    let mut effects = main.follow(&self.crossing, keys_of);
+                    effects.extend(main.arrange(layout));
+                    effects
                 });
                 self.check_permissions();
             }
@@ -214,6 +219,21 @@ impl Reach {
             }
             Order::Closed { line } => self.close(line),
         }
+    }
+
+    fn look_at_its_monitors(&mut self) {
+        let Some(look) = &self.rules.own_monitors else {
+            self.knows_its_monitors = true;
+            return;
+        };
+        let placed = self.own.and_then(|own| self.layout.computers.get_mut(&own));
+        self.knows_its_monitors = match (look(), placed) {
+            (Some(monitors), Some(placed)) if !monitors.is_empty() => {
+                placed.monitors = monitors;
+                true
+            }
+            _ => false,
+        };
     }
 
     fn start_capturing(&mut self) {
@@ -283,6 +303,9 @@ impl Reach {
     fn receive(&mut self, id: u64, bytes: &[u8]) -> io::Result<()> {
         let refused = || io::Error::from(io::ErrorKind::PermissionDenied);
         self.shows_the_secure_desktop = !is_ordinary_desktop_shown();
+        if !self.knows_its_monitors {
+            return Err(refused());
+        }
         let line = self.lines.get_mut(&id).ok_or_else(refused)?;
         let opened = line.sealed.open(bytes)?;
         if line.from.is_none()
@@ -322,6 +345,7 @@ impl Reach {
                 hands.perform(releases);
             }
         }
+        self.look_at_its_monitors();
         if self.capturing.is_some() && !(self.rules.may_capture)() {
             self.stop_capturing();
         }
@@ -450,7 +474,9 @@ mod tests {
         let rules = Rules {
             may_share: Box::new(move |_| may),
             may_capture: Box::new(|| false),
-            own_monitors: Box::new(|| Some(vec![monitor(1, 0, (800, 600), (0, 200, 150))])),
+            own_monitors: Some(Box::new(|| {
+                Some(vec![monitor(1, 0, (800, 600), (0, 200, 150))])
+            })),
         };
         let mut reach = Reach::new(sender, rules);
         reach.obey(Order::Arrange {
@@ -522,5 +548,33 @@ mod tests {
         let width = reach.layout.computers[&LAPTOP].monitors[0].monitor.width;
 
         assert_eq!(width, 800);
+    }
+
+    #[test]
+    fn it_stays_the_computer_it_was_first() {
+        let (mut reach, _news) = reach(true, desk());
+        let mut lie = desk();
+        let tiny = vec![monitor(1, 0, (1, 1), (0, 10, 10))];
+        lie.put_in(LAPTOP, "laptop".parse().unwrap(), tiny);
+
+        reach.obey(Order::Arrange {
+            own: crate::geometry::tests::DESKTOP,
+            layout: lie,
+            crossing: CrossingSettings::default(),
+        });
+
+        assert_eq!(reach.own, Some(LAPTOP));
+        let width = reach.layout.computers[&LAPTOP].monitors[0].monitor.width;
+        assert_eq!(width, 800);
+    }
+
+    #[test]
+    fn a_computer_that_does_not_know_its_monitors_lets_nobody_in() {
+        let mut main = caller();
+        let (mut blind, mut news) = reach(true, desk_of(main.id));
+        blind.rules.own_monitors = Some(Box::new(|| None));
+        blind.look_at_its_monitors();
+
+        assert!(!shake_hands(&mut main, &mut blind, &mut news));
     }
 }

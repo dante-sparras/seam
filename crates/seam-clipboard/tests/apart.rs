@@ -63,7 +63,13 @@ fn text_and_pictures_come_back_as_they_were_and_secrets_never_do() {
         text: Some("hej å 😀\r\nline two".to_owned()),
         image: None,
     };
-    let sequence = clipboard.write(&text).unwrap();
+    let write = |contents| {
+        clipboard
+            .write(contents, clipboard.sequence())
+            .unwrap()
+            .unwrap()
+    };
+    let sequence = write(&text);
     assert_eq!(clipboard.sequence(), sequence);
     assert!(clipboard.read().unwrap() == text);
 
@@ -71,7 +77,9 @@ fn text_and_pictures_come_back_as_they_were_and_secrets_never_do() {
         text: Some("a cell".to_owned()),
         image: Some(png_from_bgrx(2, 1, &[255, 0, 0, 0, 0, 128, 255, 0]).unwrap()),
     };
-    assert_ne!(clipboard.write(&both).unwrap(), sequence);
+    assert_ne!(write(&both), sequence);
+    assert!(clipboard.read().unwrap() == both);
+    assert_eq!(clipboard.write(&text, sequence).unwrap(), None);
     assert!(clipboard.read().unwrap() == both);
 
     for mark in [

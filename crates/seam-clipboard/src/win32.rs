@@ -123,9 +123,13 @@ pub fn read() -> io::Result<Contents> {
     })
 }
 
-pub fn write(contents: &Contents) -> io::Result<u32> {
+pub fn write(contents: &Contents, unless_changed_since: u32) -> io::Result<Option<u32>> {
     let bitmap = contents.image.as_deref().map(bitmap_from).transpose()?;
-    let _opened = Opened::new()?;
+    let opened = Opened::new()?;
+    let has_the_person_copied_something = sequence() != unless_changed_since;
+    if has_the_person_copied_something {
+        return Ok(None);
+    }
     unsafe { EmptyClipboard() }?;
     if let Some(text) = &contents.text {
         let units = text.encode_utf16().filter(|unit| *unit != 0).chain([0]);
@@ -136,8 +140,8 @@ pub fn write(contents: &Contents) -> io::Result<u32> {
         put(format_called("PNG"), png)?;
         put(BITMAP_IN_MEMORY, &bitmap)?;
     }
-    drop(_opened);
-    Ok(sequence())
+    drop(opened);
+    Ok(Some(sequence()))
 }
 
 fn format_called(name: &str) -> u32 {

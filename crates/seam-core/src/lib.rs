@@ -1,3 +1,4 @@
+mod agent_log;
 mod computer;
 mod control;
 mod crossing;
@@ -14,6 +15,7 @@ mod program_files;
 mod real_act;
 mod shared;
 
+pub use agent_log::{LoggedAction, last_actions_in};
 pub use computer::{ComputerId, ComputerName, InvalidId, InvalidName};
 pub use control::{
     Act, Agent, AgentName, Direction, Effect, ElementId, Field, InvalidAgentName, InvalidElement,
@@ -32,7 +34,8 @@ pub use permissions::{
 };
 pub use presence::{Presence, USUAL_IDLE_TIME};
 pub use program_files::{
-    SERVICE_PROGRAM, folder_only_administrators_can_change, is_service_program,
+    APP_PROGRAM, SERVICE_PROGRAM, WINDOW_PROGRAM, folder_only_administrators_can_change,
+    is_a_program_of_seam_for_the_person,
 };
 pub use real_act::{InvalidKeys, Key, KeyCombination, Modifier, Position, RealAct};
 pub use shared::Shared;

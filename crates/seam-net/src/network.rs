@@ -726,13 +726,17 @@ impl Shared {
             });
         }
         let time_to_answer = request.time_to_answer();
+        if request == RemoteRequest::StopAgents {
+            self.this_computer.stop_agents(&known_as);
+            return (Outcome::Reply(RemoteReply::Allowed), Vec::new());
+        }
         let agent_named = |name| Agent {
             name,
             computer: from,
             computer_name: known_as,
         };
         let answering = match request {
-            RemoteRequest::Check { .. } | RemoteRequest::Share => {
+            RemoteRequest::Check { .. } | RemoteRequest::Share | RemoteRequest::StopAgents => {
                 return (Outcome::Reply(RemoteReply::Allowed), Vec::new());
             }
             RemoteRequest::Agree(theirs) => {
@@ -745,6 +749,10 @@ impl Shared {
             RemoteRequest::Pointer => {
                 let pointer = self.this_computer.pointer_is_on();
                 return (Outcome::Reply(RemoteReply::Pointer(pointer)), Vec::new());
+            }
+            RemoteRequest::ShowName => {
+                self.this_computer.show_name();
+                return (Outcome::Reply(RemoteReply::Allowed), Vec::new());
             }
             RemoteRequest::Presence => {
                 let presence = self.this_computer.presence();

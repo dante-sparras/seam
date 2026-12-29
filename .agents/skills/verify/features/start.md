@@ -10,7 +10,7 @@ Seam runs without anyone thinking of it: it starts at sign-in, sits in the tray,
 - `seam start` starts the app and says when it runs, or why it does not. The app goes on when the terminal or agent that started it ends. Options after `--` go to `seam-app`.
 - The person's own copy starts when they sign in to Windows. `[app] start_at_sign_in = false` in `config.toml` turns that off, within 2 seconds, or at the next sign-in when Seam is not running. It starts there with the options it was last started with. A copy with another instance name does so only with `true`.
 - `seam status` says how it starts, and why the last start failed when it is not running.
-- A blue icon in the tray shows that Seam runs. It is red while agents are stopped. Its menu stops agents, lets them back, and quits Seam. A copy with another instance name shows one only with `--tray-icon`.
+- A blue icon in the tray shows that Seam runs. It is red while agents are stopped. A click opens the window. Its menu opens the window, turns sharing on and off, stops agents, lets them back, and quits Seam. A copy with another instance name shows one only with `--tray-icon`.
 - Quitting tells the other computers at once.
 
 ## How to get to it (user POV)

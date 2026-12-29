@@ -132,17 +132,10 @@ function Invoke-Allow([string] $Computer, [string] $Instance, [string[]] $Permis
     Invoke-Question (@('allow', $Computer) + $Permissions + @('--instance', $Instance)) $SayYes
 }
 
-function Invoke-Question([string[]] $Arguments, [bool] $SayYes) {
-    $start = [Diagnostics.ProcessStartInfo]::new($seam)
-    foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
-    $start.RedirectStandardOutput = $true
-    $start.RedirectStandardError = $true
-    $process = [Diagnostics.Process]::Start($start)
-    $started.Add($process)
-
+function Wait-Question([bool] $SayYes, $Asker = $null) {
     $deadline = [DateTime]::UtcNow.AddSeconds(15)
     do {
-        if ($process.HasExited) { throw "seam ended without a question: $($process.StandardError.ReadToEnd())" }
+        if ($Asker -and $Asker.HasExited) { throw "seam ended without a question: $($Asker.StandardError.ReadToEnd())" }
         if ([DateTime]::UtcNow -gt $deadline) { throw 'seam showed no question.' }
         Start-Sleep -Milliseconds 100
         $dialog = [Seam.Question]::FindWindowW('#32770', 'Seam')
@@ -151,8 +144,20 @@ function Invoke-Question([string[]] $Arguments, [bool] $SayYes) {
     $null = [Seam.Question]::GetDlgItemTextW($dialog, 0xFFFF, $text, $text.Capacity)
     $yes, $no = 6, 7
     $null = [Seam.Question]::PostMessageW($dialog, 0x0111, [IntPtr]($SayYes ? $yes : $no), [IntPtr]::Zero)
+    $text.ToString()
+}
+
+function Invoke-Question([string[]] $Arguments, [bool] $SayYes) {
+    $start = [Diagnostics.ProcessStartInfo]::new($seam)
+    foreach ($argument in $Arguments) { $start.ArgumentList.Add($argument) }
+    $start.RedirectStandardOutput = $true
+    $start.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($start)
+    $started.Add($process)
+
+    $question = Wait-Question $SayYes $process
     [pscustomobject]@{
-        Question = $text.ToString()
+        Question = $question
         Exit = Wait-Exit $process
         Output = $process.StandardOutput.ReadToEnd().Trim()
         Problem = $process.StandardError.ReadToEnd().Trim()

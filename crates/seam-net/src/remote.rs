@@ -1,8 +1,8 @@
 use std::{pin::Pin, time::Duration};
 
 use seam_core::{
-    Act, Agent, AgentName, ComputerId, Effect, LONGEST_SHORT_REQUEST, Look, Obstacle, Permission,
-    Permissions, Presence, RealAct, Screenshot, Seen, Shared,
+    Act, Agent, AgentName, ComputerId, ComputerName, Effect, LONGEST_SHORT_REQUEST, Look, Obstacle,
+    Permission, Permissions, Presence, RealAct, Screenshot, Seen, Shared,
 };
 use serde::{Deserialize, Serialize};
 
@@ -23,6 +23,8 @@ pub enum RemoteRequest {
     Agree(Box<Shared>),
     Share,
     Pointer,
+    ShowName,
+    StopAgents,
     Clipboard(ClipboardRequest),
     Screenshot {
         agent: AgentName,
@@ -49,6 +51,7 @@ pub enum ClipboardRequest {
     Offered { number: u64 },
     Take { number: u64 },
     Copied,
+    Arrived,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,7 +63,10 @@ pub struct Clip {
 impl RemoteRequest {
     pub fn needs(&self) -> Option<Permission> {
         match self {
-            Self::Agree(_) | Self::Clipboard(ClipboardRequest::Take { .. }) => None,
+            Self::Agree(_)
+            | Self::ShowName
+            | Self::StopAgents
+            | Self::Clipboard(ClipboardRequest::Take { .. }) => None,
             Self::Check { permission } => Some(*permission),
             Self::Share | Self::Clipboard(_) => Some(Permission::Share),
             Self::Presence | Self::Pointer | Self::Screenshot { .. } | Self::Look { .. } => {
@@ -76,6 +82,8 @@ impl RemoteRequest {
             Self::Check { .. }
                 | Self::Presence
                 | Self::Pointer
+                | Self::ShowName
+                | Self::StopAgents
                 | Self::Agree(_)
                 | Self::Share
                 | Self::Clipboard(_)
@@ -92,9 +100,13 @@ impl RemoteRequest {
 
     pub(crate) fn time_to_answer(&self) -> Duration {
         match self {
-            Self::Check { .. } | Self::Presence | Self::Pointer | Self::Agree(_) | Self::Share => {
-                LONGEST_SHORT_REQUEST - TIME_ON_THE_WAY
-            }
+            Self::Check { .. }
+            | Self::Presence
+            | Self::Pointer
+            | Self::ShowName
+            | Self::StopAgents
+            | Self::Agree(_)
+            | Self::Share => LONGEST_SHORT_REQUEST - TIME_ON_THE_WAY,
             Self::Screenshot { .. } | Self::Look { .. } | Self::Act { .. } => {
                 Duration::from_secs(15)
             }
@@ -142,6 +154,8 @@ pub trait ThisComputer: Send + Sync + 'static {
     fn presence(&self) -> Presence;
     fn agree_with(&self, theirs: Shared) -> Shared;
     fn pointer_is_on(&self) -> Option<ComputerId>;
+    fn show_name(&self);
+    fn stop_agents(&self, for_computer: &ComputerName);
     fn be_shared_by(&self, stream: ShareStream) -> Pin<Box<dyn Future<Output = ()> + Send>>;
     fn share_clipboard(&self, with: ComputerId, request: ClipboardRequest) -> Answering;
     fn take_screenshot(&self, agent: Agent, monitor: Option<u32>) -> Answering;

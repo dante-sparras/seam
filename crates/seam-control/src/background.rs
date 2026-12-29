@@ -5,7 +5,7 @@ use std::{
 
 use seam_core::{
     Act, Agent, Direction, Effect, Field, Look, MouseButton, Position, Seen, Spot, Window,
-    WindowId, is_service_program,
+    WindowId, is_a_program_of_seam_for_the_person,
 };
 use seam_screen::position_on_the_desktop;
 use serde::Deserialize;
@@ -193,7 +193,7 @@ fn session(agent: &Agent) -> Value {
 
 fn on_window(window: WindowId, agent: &Agent) -> Result<Map<String, Value>, ControlError> {
     let process = process_of(window).ok_or(ControlError::NoSuchWindow(window))?;
-    if is_service_program(process) {
+    if is_a_program_of_seam_for_the_person(process) {
         return Err(ControlError::OnlyForThePerson);
     }
     Ok(Map::from_iter([

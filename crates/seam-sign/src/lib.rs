@@ -1,5 +1,9 @@
 #![allow(unsafe_code)]
 
+mod nameplate;
+
+pub use nameplate::show_name_on;
+
 use std::{
     io,
     sync::{Mutex, PoisonError, mpsc},

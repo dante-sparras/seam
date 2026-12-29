@@ -2,7 +2,7 @@
 
 use std::io;
 
-use seam_core::{Direction, MouseButton, is_service_program};
+use seam_core::{Direction, MouseButton, is_a_program_of_seam_for_the_person};
 use seam_screen::{PhysicalPixels, is_ordinary_desktop_shown};
 use windows::Win32::{
     Foundation::{CloseHandle, HANDLE, HWND, POINT},
@@ -51,8 +51,8 @@ impl Hands for WindowsHands {
             },
             Unit::Press(_) | Unit::Write(_) => unsafe { GetForegroundWindow() },
         };
-        if asks_for_permission(window) {
-            return Err("only the person may answer Seam's own question".to_owned());
+        if is_only_for_the_person(window) {
+            return Err("only the person may use Seam's own windows".to_owned());
         }
         if runs_as_administrator(window) {
             return Err("that window runs as administrator".to_owned());
@@ -80,8 +80,8 @@ fn process_of(window: HWND) -> u32 {
     process
 }
 
-fn asks_for_permission(window: HWND) -> bool {
-    is_service_program(process_of(window))
+fn is_only_for_the_person(window: HWND) -> bool {
+    is_a_program_of_seam_for_the_person(process_of(window))
 }
 
 fn runs_as_administrator(window: HWND) -> bool {

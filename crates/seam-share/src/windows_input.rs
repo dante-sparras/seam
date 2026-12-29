@@ -31,6 +31,7 @@ use windows::Win32::{
 };
 
 use crate::{
+    main_side::KEY_THAT_DOES_NOTHING,
     other_side::{Act, Pointer},
     wire::{Button, Stroke, ToMain, Toggles},
 };
@@ -164,13 +165,17 @@ pub fn release_here(stroke: &Stroke) {
 
 fn hide_the_release_of(stroke: &Stroke) {
     const MENU_KEYS: [u16; 5] = [0x5B, 0x5C, 0x12, 0xA4, 0xA5];
-    const UNASSIGNED: VIRTUAL_KEY = VIRTUAL_KEY(0xE8);
     if MENU_KEYS.contains(&stroke.key) {
-        send(&[
-            key_input(UNASSIGNED, 0, false, false),
-            key_input(UNASSIGNED, 0, false, true),
-        ]);
+        press_a_key_that_does_nothing();
     }
+}
+
+pub fn press_a_key_that_does_nothing() {
+    let key = VIRTUAL_KEY(KEY_THAT_DOES_NOTHING);
+    send(&[
+        key_input(key, 0, false, false),
+        key_input(key, 0, false, true),
+    ]);
 }
 
 pub fn move_pointer_here(x: i32, y: i32) {

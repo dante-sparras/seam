@@ -17,3 +17,4 @@ Every user-facing feature, with the driver that proves it. CI runs every driver.
 | [sharing](sharing.md) | Moves one mouse and keyboard from computer to computer |
 | [start](start.md) | Starts Seam at sign-in, in the tray, and apart from the terminal |
 | [status](status.md) | Asks whether Seam's app and service are running on this computer |
+| [window](window.md) | Does all of it in a window: layout, computers, agents and settings |

@@ -7,12 +7,13 @@ use std::{
 
 use seam_control::BackgroundControl;
 use seam_core::{
-    Act, Agent, ComputerId, Effect, Look, Obstacle, Permission, PermissionStore, Permissions,
-    Presence, RealAct, Screenshot, Shared, USUAL_IDLE_TIME,
+    Act, Agent, ComputerId, ComputerName, Effect, Look, Obstacle, Permission, PermissionStore,
+    Permissions, Presence, RealAct, Screenshot, Shared, USUAL_IDLE_TIME,
 };
 use seam_input::{PersonWatch, RealInput, Rules, Trouble, WindowsHands};
 use seam_net::{Answering, ClipboardRequest, RemoteAnswer, RemoteReply, ShareStream, ThisComputer};
-use seam_screen::{Picture, take_picture};
+use seam_screen::{Picture, monitors_on_the_desk, take_picture};
+use seam_sign::show_name_on;
 
 use crate::{
     choices::SharedChoices, config::ConfigFile, log::Action, oversight::Oversight, sharing::Sharing,
@@ -28,6 +29,7 @@ pub struct SignedInComputer {
     pub real_input: Arc<RealInput<WindowsHands, PersonWatch>>,
     pub choices: Arc<SharedChoices>,
     pub sharing: Arc<OnceLock<Arc<Sharing>>>,
+    pub name: ComputerName,
 }
 
 impl ThisComputer for SignedInComputer {
@@ -56,6 +58,12 @@ impl ThisComputer for SignedInComputer {
             }
         })
     }
+
+    fn show_name(&self) {
+        show_name_here(&self.name);
+    }
+
+    fn stop_agents(&self, _: &ComputerName) {}
 
     fn share_clipboard(&self, with: ComputerId, request: ClipboardRequest) -> Answering {
         let sharing = self.sharing.get().cloned();
@@ -119,6 +127,17 @@ impl ThisComputer for SignedInComputer {
     }
 }
 
+pub fn show_name_here(name: &ComputerName) {
+    let Ok(monitors) = monitors_on_the_desk() else {
+        return;
+    };
+    let areas = monitors.iter().map(|each| {
+        let monitor = each.monitor;
+        (monitor.left, monitor.top, monitor.width, monitor.height)
+    });
+    show_name_on(&name.to_string(), areas.collect());
+}
+
 fn describe(picture: Picture) -> RemoteAnswer {
     RemoteAnswer {
         reply: RemoteReply::Screenshot(Screenshot {
@@ -153,6 +172,14 @@ impl ThisComputer for Overseen {
 
     fn be_shared_by(&self, stream: ShareStream) -> BeingShared {
         self.computer.be_shared_by(stream)
+    }
+
+    fn show_name(&self) {
+        self.computer.show_name();
+    }
+
+    fn stop_agents(&self, for_computer: &ComputerName) {
+        self.oversight.stop_agents_for(for_computer);
     }
 
     fn share_clipboard(&self, with: ComputerId, request: ClipboardRequest) -> Answering {
