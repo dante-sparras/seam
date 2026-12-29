@@ -22,6 +22,8 @@ public static class Hand {
 '@
 $null = [Hand]::SetThreadDpiAwarenessContext([IntPtr] -4)
 $A = [Windows.Automation.AutomationElement]
+$env:PROTOTYPE_LOG = Join-Path (Resolve-Path $Pictures) 'events.log'
+if (Test-Path $env:PROTOTYPE_LOG) { Remove-Item $env:PROTOTYPE_LOG }
 
 function Open-Page([string] $Variant) {
     $script:process = Start-Process $Program -ArgumentList $Variant -PassThru
@@ -41,6 +43,7 @@ function Place([string] $Name) { $r = (Find "computer-$Name").Current.BoundingRe
 function Expect([bool] $Holds, [string] $What) {
     if (-not $Holds) {
         Save 'failed'
+        if (Test-Path $env:PROTOTYPE_LOG) { Get-Content $env:PROTOTYPE_LOG | Select-Object -First 25 | Write-Host } else { Write-Host 'the page got no pointer events' }
         throw "failed: $What. DESKTOP $(Place 'DESKTOP') LAPTOP $(Place 'LAPTOP')"
     }
     "ok  $What"

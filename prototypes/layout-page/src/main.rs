@@ -27,6 +27,7 @@ pub enum Message {
     Press(usize, PointerEventInfo),
     Move(PointerEventInfo),
     Release,
+    LostCapture,
     Main(usize),
     Crosses(usize, bool),
     Sharing(bool),
@@ -86,6 +87,7 @@ impl Component for Page {
     }
 
     fn update(&mut self, message: Message, _: &ComponentContext<Self>) {
+        note(&message);
         match message {
             Message::Press(moving, info) => {
                 self.selected = moving;
@@ -102,7 +104,7 @@ impl Component for Page {
                     drag.at.1 = drag.start.1 + (info.window_y - drag.from.1) / drag.frame.scale;
                 }
             }
-            Message::Release => {
+            Message::Release | Message::LostCapture => {
                 if let Some(Drag { moving, at, start, .. }) = self.drag.take() {
                     let has_moved = (at.0 - start.0).hypot(at.1 - start.1) > 1.0;
                     if has_moved {
@@ -148,6 +150,21 @@ impl Component for Page {
             .rows([GridLength::Auto, GridLength::STAR])
             .children((TitleBar::new().title("Seam").subtitle("Prototype"), Border::new().grid_row(1).content(page), switcher(self, context)))
             .into()
+    }
+}
+
+fn note(message: &Message) {
+    use std::io::Write;
+    let Some(file) = std::env::var_os("PROTOTYPE_LOG") else { return };
+    let line = match message {
+        Message::Press(i, p) => format!("press {i} left={} captured={:?}/{} at {:.0},{:.0}", p.is_left_button_pressed, p.capture_succeeded, p.is_captured, p.window_x, p.window_y),
+        Message::Move(p) => format!("move left={} captured={} at {:.0},{:.0}", p.is_left_button_pressed, p.is_captured, p.window_x, p.window_y),
+        Message::Release => "release".to_owned(),
+        Message::LostCapture => "lost capture".to_owned(),
+        _ => return,
+    };
+    if let Ok(mut file) = std::fs::OpenOptions::new().create(true).append(true).open(file) {
+        let _ = writeln!(file, "{line}");
     }
 }
 

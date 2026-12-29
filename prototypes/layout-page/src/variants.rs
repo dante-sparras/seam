@@ -52,7 +52,7 @@ fn blocks(page: &Page, context: &Context, frame: Frame, block: impl Fn(usize, &C
                 .on_pointer_pressed(context.callback(move |info| Message::Press(i, info)))
                 .on_pointer_moved(context.callback(Message::Move))
                 .on_pointer_released(context.callback(|_| Message::Release))
-                .on_pointer_capture_lost(context.message(Message::Release))
+                .on_pointer_capture_lost(context.message(Message::LostCapture))
                 .on_pointer_canceled(context.message(Message::Release))
                 .is_tab_stop(true)
                 .on_preview_key_down(arrow_keys(context, i))
