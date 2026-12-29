@@ -6,7 +6,6 @@ if ($env:CI) { . (Join-Path $PSScriptRoot '../../scripts/driving.ps1'); . (Join-
 Add-Type @'
 using System; using System.Runtime.InteropServices; using System.Threading;
 public static class Hand {
-  [DllImport("user32")] static extern bool SetCursorPos(int x, int y);
   [DllImport("user32")] static extern void mouse_event(uint f, int x, int y, uint d, IntPtr e);
   [DllImport("user32")] static extern bool SetWindowPos(IntPtr w, IntPtr after, int x, int y, int cx, int cy, uint f);
   [DllImport("user32")] static extern IntPtr WindowFromPoint(long p);
@@ -16,7 +15,9 @@ public static class Hand {
   [DllImport("user32")] static extern bool PrintWindow(IntPtr w, IntPtr d, uint f);
   [DllImport("user32")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr c);
   [DllImport("user32")] public static extern bool PostMessageW(IntPtr w, uint m, IntPtr a, IntPtr b);
-  public static void Drag(int x1, int y1, int x2, int y2) { SetCursorPos(x1, y1); Thread.Sleep(200); mouse_event(2,0,0,0,IntPtr.Zero); for (int i = 1; i <= 30; i++) { SetCursorPos(x1 + (x2 - x1) * i / 30, y1 + (y2 - y1) * i / 30); Thread.Sleep(15); } Thread.Sleep(200); mouse_event(4,0,0,0,IntPtr.Zero); Thread.Sleep(700); }
+  [DllImport("user32")] static extern int GetSystemMetrics(int i);
+  static void MoveTo(int x, int y) { mouse_event(0x8001, (x * 65536 + 32768) / GetSystemMetrics(0), (y * 65536 + 32768) / GetSystemMetrics(1), 0, IntPtr.Zero); Thread.Sleep(15); }
+  public static void Drag(int x1, int y1, int x2, int y2) { MoveTo(x1 - 3, y1); MoveTo(x1, y1); Thread.Sleep(200); mouse_event(2,0,0,0,IntPtr.Zero); Thread.Sleep(50); for (int i = 1; i <= 30; i++) { MoveTo(x1 + (x2 - x1) * i / 30, y1 + (y2 - y1) * i / 30); } Thread.Sleep(200); mouse_event(4,0,0,0,IntPtr.Zero); Thread.Sleep(700); }
   public static void Print(IntPtr w, IntPtr d) { PrintWindow(w, d, 2); }
 }
 '@
