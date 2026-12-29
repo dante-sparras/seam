@@ -4,49 +4,66 @@ use serde::{Deserialize, Serialize};
 
 use crate::{ComputerId, Layout};
 
-const LAST_PLAUSIBLE_MOMENT: u64 = u64::MAX / 2;
+const A_DAY: u64 = 24 * 60 * 60 * 1_000;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-struct Moment {
-    at: u64,
+struct Version {
+    person_changed_it_at: u64,
     by: ComputerId,
+    described_again: u64,
+    described_by: ComputerId,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Shared {
-    changed: Moment,
+    version: Version,
     pub layout: Layout,
 }
 
 impl Shared {
     pub fn first(by: ComputerId) -> Self {
         Self {
-            changed: Moment { at: 0, by },
+            version: Version {
+                person_changed_it_at: 0,
+                by,
+                described_again: 0,
+                described_by: by,
+            },
             layout: Layout::default(),
         }
     }
 
     pub fn person_changed_it(&mut self, by: ComputerId, milliseconds_since_1970: u64) {
-        let at = milliseconds_since_1970.max(self.changed.at + 1);
-        self.changed = Moment { at, by };
+        let after = self.version.person_changed_it_at.saturating_add(1);
+        self.version = Version {
+            person_changed_it_at: milliseconds_since_1970.max(after),
+            by,
+            described_again: 0,
+            described_by: by,
+        };
     }
 
-    pub fn computer_changed_it(&mut self, by: ComputerId) {
-        let at = self.changed.at + 1;
-        self.changed = Moment { at, by };
+    pub fn computer_described_itself(&mut self, by: ComputerId) {
+        self.version.described_again = self.version.described_again.saturating_add(1);
+        self.version.described_by = by;
     }
 
     pub fn wins_over(&self, other: &Self) -> bool {
         let as_text = |shared: &Self| serde_json::to_string(&shared.layout).unwrap_or_default();
-        match self.changed.cmp(&other.changed) {
+        match self.version.cmp(&other.version) {
             Ordering::Greater => true,
             Ordering::Less => false,
             Ordering::Equal => as_text(self) > as_text(other),
         }
     }
 
+    pub fn is_from_the_future(&self, milliseconds_since_1970: u64) -> bool {
+        self.version.person_changed_it_at > milliseconds_since_1970.saturating_add(A_DAY)
+            || self.version.described_again == u64::MAX
+    }
+
     pub fn is_sound(&self) -> bool {
-        self.changed.at < LAST_PLAUSIBLE_MOMENT && self.layout.is_sound()
+        self.layout.is_sound()
     }
 }
 
@@ -74,7 +91,7 @@ mod tests {
         chosen.person_changed_it(DESKTOP, 1_000_000);
         let mut new = Shared::first(LAPTOP);
         for _ in 0..50 {
-            new.computer_changed_it(LAPTOP);
+            new.computer_described_itself(LAPTOP);
         }
 
         assert!(chosen.wins_over(&new));
@@ -102,10 +119,27 @@ mod tests {
     }
 
     #[test]
-    fn a_change_from_the_end_of_time_is_refused() {
+    fn a_change_from_the_far_future_is_seen_as_such() {
         let mut shared = Shared::first(DESKTOP);
-        shared.person_changed_it(DESKTOP, u64::MAX);
+        shared.person_changed_it(DESKTOP, 5 * A_DAY);
 
-        assert!(!shared.is_sound());
+        assert!(shared.is_from_the_future(3 * A_DAY));
+        assert!(!shared.is_from_the_future(4 * A_DAY));
+        shared.person_changed_it(DESKTOP, u64::MAX);
+        shared.person_changed_it(DESKTOP, 1);
+        assert!(shared.is_from_the_future(A_DAY));
+    }
+
+    #[test]
+    fn a_computer_that_describes_itself_never_wins_over_a_later_choice() {
+        let mut before = Shared::first(DESKTOP);
+        before.person_changed_it(DESKTOP, 9 * A_DAY);
+        let mut away = before.clone();
+        away.computer_described_itself(LAPTOP);
+        away.computer_described_itself(LAPTOP);
+
+        before.person_changed_it(DESKTOP, A_DAY);
+
+        assert!(before.wins_over(&away));
     }
 }

@@ -37,7 +37,7 @@ enum Change {
             value_parser = place,
             allow_hyphen_values = true,
             conflicts_with_all = ["side", "other"],
-            help = "Where its top left corner goes, as --json shows it, in centimeters"
+            help = "Where its top left corner goes, in centimeters. --json shows places in millimeters"
         )]
         at: Option<(i32, i32)>,
     },
@@ -45,6 +45,10 @@ enum Change {
     LeaveOut { computer: String },
     #[command(about = "Let the shared pointer cross to a computer again")]
     Include { computer: String },
+    #[command(
+        about = "Take a computer out of the layout that is not used any more. One that runs comes back"
+    )]
+    Remove { computer: String },
 }
 
 #[derive(Clone, Copy, ValueEnum)]
@@ -99,6 +103,9 @@ fn described(layout: &Layout, change: Change) -> anyhow::Result<LayoutChange> {
         Change::Include { computer } => LayoutChange::LeaveOut {
             computer: id(&computer)?,
             is_left_out: false,
+        },
+        Change::Remove { computer } => LayoutChange::TakeOut {
+            computer: id(&computer)?,
         },
         Change::Move {
             computer,

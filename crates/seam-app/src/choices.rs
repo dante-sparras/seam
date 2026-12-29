@@ -1,7 +1,7 @@
 use std::{
     fs, io,
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -16,6 +16,7 @@ pub struct SharedChoices {
     own_name: ComputerName,
     own_monitors: Mutex<Vec<DeskMonitor>>,
     current: watch::Sender<Shared>,
+    shown: Mutex<Arc<Layout>>,
 }
 
 impl SharedChoices {
@@ -25,17 +26,19 @@ impl SharedChoices {
             .ok()
             .and_then(|saved| serde_json::from_slice::<Shared>(&saved).ok())
             .filter(Shared::is_sound);
+        let saved = saved.unwrap_or_else(|| Shared::first(own_id));
         Self {
+            shown: Mutex::new(Arc::new(saved.layout.settled())),
             file,
             own_id,
             own_name,
             own_monitors: Mutex::default(),
-            current: watch::Sender::new(saved.unwrap_or_else(|| Shared::first(own_id))),
+            current: watch::Sender::new(saved),
         }
     }
 
-    pub fn layout(&self) -> Layout {
-        self.current.borrow().layout.clone()
+    pub fn shown(&self) -> Arc<Layout> {
+        Arc::clone(&self.shown.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     pub fn current(&self) -> watch::Receiver<Shared> {
@@ -53,9 +56,10 @@ impl SharedChoices {
         if shared.layout != before {
             shared.person_changed_it(self.own_id, now());
             self.save(&shared).map_err(|error| error.to_string())?;
-            self.current.send_replace(shared.clone());
+            self.show(&shared);
+            self.current.send_replace(shared);
         }
-        Ok(shared.layout)
+        Ok(self.shown().as_ref().clone())
     }
 
     pub fn has_monitors(&self, monitors: Vec<DeskMonitor>) {
@@ -71,8 +75,11 @@ impl SharedChoices {
     pub fn agree_with(&self, theirs: Shared) -> Shared {
         let own_monitors = self.own_monitors();
         let ours = self.current.borrow().clone();
-        if theirs.is_sound() && theirs.wins_over(&ours) {
-            self.keep(self.describing_this_computer(theirs, &own_monitors));
+        if theirs.is_sound() && !theirs.is_from_the_future(now()) && theirs.wins_over(&ours) {
+            let theirs = self.describing_this_computer(theirs, &own_monitors);
+            if theirs.is_sound() {
+                self.keep(theirs);
+            }
         }
         self.current.borrow().clone()
     }
@@ -86,18 +93,24 @@ impl SharedChoices {
             .layout
             .put_in(self.own_id, self.own_name.clone(), monitors.to_vec());
         if shared.layout != before {
-            shared.computer_changed_it(self.own_id);
+            shared.computer_described_itself(self.own_id);
         }
         shared
     }
 
     fn keep(&self, shared: Shared) {
         let _ = self.save(&shared);
+        self.show(&shared);
         self.current.send_if_modified(|current| {
             let is_new = *current != shared;
             *current = shared;
             is_new
         });
+    }
+
+    fn show(&self, shared: &Shared) {
+        *self.shown.lock().unwrap_or_else(PoisonError::into_inner) =
+            Arc::new(shared.layout.settled());
     }
 
     fn save(&self, shared: &Shared) -> io::Result<()> {
@@ -168,9 +181,9 @@ mod tests {
 
         talk(&desktop, &laptop);
 
-        assert_eq!(desktop.layout(), laptop.layout());
-        assert_eq!(desktop.layout().computers.len(), 2);
-        assert!(desktop.layout().is_sound());
+        assert_eq!(desktop.shown(), laptop.shown());
+        assert_eq!(desktop.shown().computers.len(), 2);
+        assert!(desktop.shown().is_sound());
     }
 
     #[test]
@@ -182,7 +195,7 @@ mod tests {
             .unwrap();
         let laptop = computer(folders[1].path(), LAPTOP, "laptop");
         talk(&laptop, &desktop);
-        assert_eq!(laptop.layout().main, Some(DESKTOP));
+        assert_eq!(laptop.shown().main, Some(DESKTOP));
 
         desktop
             .change(|layout| layout.move_beside(LAPTOP, Side::Left, DESKTOP))
@@ -192,8 +205,8 @@ mod tests {
             .unwrap();
         talk(&desktop, &laptop);
 
-        assert_eq!(desktop.layout(), laptop.layout());
-        let above = desktop.layout().touches();
+        assert_eq!(desktop.shown(), laptop.shown());
+        let above = desktop.shown().touches();
         assert!(
             above
                 .iter()
@@ -214,9 +227,9 @@ mod tests {
             .unwrap();
         talk(&desktop, &laptop);
 
-        assert_eq!(desktop.layout(), laptop.layout());
-        assert_eq!(desktop.layout().main, Some(DESKTOP));
-        let known = &desktop.layout().computers[&LAPTOP];
+        assert_eq!(desktop.shown(), laptop.shown());
+        assert_eq!(desktop.shown().main, Some(DESKTOP));
+        let known = &desktop.shown().computers[&LAPTOP];
         assert_eq!(known.monitors[0].millimeters.width, 800);
     }
 
@@ -229,12 +242,12 @@ mod tests {
             .unwrap();
 
         let again = computer(folder.path(), DESKTOP, "desktop");
-        assert_eq!(again.layout(), desktop.layout());
+        assert_eq!(again.shown(), desktop.shown());
 
         fs::write(folder.path().join(FILE), "{").unwrap();
         let afresh = computer(folder.path(), DESKTOP, "desktop");
-        assert_eq!(afresh.layout().main, None);
-        assert_eq!(afresh.layout().computers.len(), 1);
+        assert_eq!(afresh.shown().main, None);
+        assert_eq!(afresh.shown().computers.len(), 1);
     }
 
     #[test]
@@ -243,9 +256,13 @@ mod tests {
         let desktop = computer(folder.path(), DESKTOP, "desktop");
         let mut nonsense = desktop.current().borrow().clone();
         nonsense.layout.main = Some(LAPTOP);
-        nonsense.person_changed_it(LAPTOP, u64::MAX / 4);
+        nonsense.person_changed_it(LAPTOP, now());
 
         assert_eq!(desktop.agree_with(nonsense).layout.main, None);
+        let mut future = desktop.current().borrow().clone();
+        future.layout.main = Some(DESKTOP);
+        future.person_changed_it(LAPTOP, u64::MAX / 4);
+        assert_eq!(desktop.agree_with(future).layout.main, None);
         assert_eq!(
             desktop.change(|layout| layout.choose_main(LAPTOP)),
             Err(LayoutError::Unknown.to_string())

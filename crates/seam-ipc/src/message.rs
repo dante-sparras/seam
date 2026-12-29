@@ -132,6 +132,9 @@ pub enum LayoutChange {
         side: Side,
         other: ComputerId,
     },
+    TakeOut {
+        computer: ComputerId,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

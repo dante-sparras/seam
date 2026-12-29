@@ -34,10 +34,15 @@ use oversight::Oversight;
 use seam_tray::{Choice, Tray};
 use sign_in::SignIn;
 use this_computer::{Overseen, SignedInComputer};
-use tokio::{sync::Notify, task::JoinSet, time::sleep};
+use tokio::{
+    sync::Notify,
+    task::JoinSet,
+    time::{sleep, timeout},
+};
 
 const PAUSE_BETWEEN_READS_OF_THE_CONFIG: Duration = Duration::from_secs(2);
 const PAUSE_BETWEEN_LOOKS_AT_THE_MONITORS: Duration = Duration::from_secs(2);
+const LONGEST_TALK: Duration = Duration::from_secs(5);
 const LONGEST_TIME_WITHOUT_AGREEING: Duration = Duration::from_secs(30);
 const PATIENCE_WITH_CUA_DRIVER: Duration = Duration::from_secs(12);
 
@@ -257,14 +262,14 @@ async fn keep_choices_equal(network: Arc<Network>, choices: Arc<SharedChoices>) 
             let (network, ours) = (Arc::clone(&network), ours.clone());
             talks.spawn(async move {
                 let request = RemoteRequest::Agree(Box::new(ours));
-                network.ask(computer.id, &request).await
+                timeout(LONGEST_TALK, network.ask(computer.id, &request)).await
             });
         }
         while let Some(answer) = talks.join_next().await {
-            if let Ok(Ok(RemoteAnswer {
+            if let Ok(Ok(Ok(RemoteAnswer {
                 reply: RemoteReply::Agreed(theirs),
                 ..
-            })) = answer
+            }))) = answer
             {
                 choices.agree_with(*theirs);
             }
@@ -416,7 +421,7 @@ async fn answer(here: Here<'_>, request: AppRequest) -> Answered<AppReply> {
             });
             AppReply::Unpaired(unpaired.map_err(|error| error.to_string()))
         }
-        AppRequest::Layout => AppReply::Layout(choices.layout()),
+        AppRequest::Layout => AppReply::Layout(choices.shown().as_ref().clone()),
         AppRequest::ChangeLayout(change) => {
             AppReply::LayoutChanged(choices.change(|layout| match change {
                 LayoutChange::ChooseMain { computer } => layout.choose_main(computer),
@@ -434,6 +439,10 @@ async fn answer(here: Here<'_>, request: AppRequest) -> Answered<AppReply> {
                     side,
                     other,
                 } => layout.move_beside(computer, side, other),
+                LayoutChange::TakeOut { computer } => {
+                    layout.take_out(computer);
+                    Ok(())
+                }
             }))
         }
         AppRequest::AnswerPairing { code, codes_match } => {

@@ -51,8 +51,14 @@ fn question(computer: ComputerId, name: &ComputerName, permissions: &[Permission
     } else {
         ""
     };
+    let is_only_for_the_person = permissions == [Permission::Share];
+    let agents = if is_only_for_the_person {
+        ""
+    } else {
+        ", and the agents on it,"
+    };
     format!(
-        "Let the computer called {name}, and the agents on it, do this to this computer?\n{deeds}\n\n\
+        "Let the computer called {name}{agents} do this to this computer?\n{deeds}\n\n\
          Its key starts with {}. To be sure it is the right computer, run \"seam status\" on it \
          and compare.{warning}",
         computer.start()
