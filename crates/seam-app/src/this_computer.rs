@@ -3,13 +3,13 @@ use std::{future::ready, sync::Arc, time::Duration};
 use seam_control::BackgroundControl;
 use seam_core::{
     Act, Agent, ComputerId, Effect, Look, Obstacle, Permission, PermissionStore, Permissions,
-    Presence, RealAct, Screenshot, USUAL_IDLE_TIME,
+    Presence, RealAct, Screenshot, Shared, USUAL_IDLE_TIME,
 };
 use seam_input::{PersonWatch, RealInput, Rules, Trouble, WindowsHands};
 use seam_net::{Answering, RemoteAnswer, RemoteReply, ThisComputer};
 use seam_screen::{Picture, take_picture};
 
-use crate::{config::ConfigFile, log::Action, oversight::Oversight};
+use crate::{choices::SharedChoices, config::ConfigFile, log::Action, oversight::Oversight};
 
 pub struct SignedInComputer {
     pub permissions: Arc<PermissionStore>,
@@ -17,6 +17,7 @@ pub struct SignedInComputer {
     pub person: PersonWatch,
     pub config: ConfigFile,
     pub real_input: Arc<RealInput<WindowsHands, PersonWatch>>,
+    pub choices: Arc<SharedChoices>,
 }
 
 impl ThisComputer for SignedInComputer {
@@ -27,6 +28,10 @@ impl ThisComputer for SignedInComputer {
     fn presence(&self) -> Presence {
         let idle_time = self.config.idle_time().unwrap_or(USUAL_IDLE_TIME);
         self.person.presence(idle_time)
+    }
+
+    fn agree_with(&self, theirs: Shared) -> Shared {
+        self.choices.agree_with(theirs)
     }
 
     fn look(&self, agent: Agent, look: Look) -> Answering {
@@ -105,6 +110,10 @@ impl ThisComputer for Overseen {
 
     fn presence(&self) -> Presence {
         self.computer.presence()
+    }
+
+    fn agree_with(&self, theirs: Shared) -> Shared {
+        self.computer.agree_with(theirs)
     }
 
     fn take_screenshot(&self, agent: Agent, monitor: Option<u32>) -> Answering {

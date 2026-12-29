@@ -67,7 +67,7 @@ The CLI is the main interface, with JSON output on every command. An MCP server,
 
 ### Permissions
 
-- The controlled computer decides, for each paired computer: see, control, and reach the secure desktop. All three start off.
+- The controlled computer decides, for each paired computer: see, control, reach the secure desktop, and share its mouse and keyboard. All four start off.
 - Changing a permission needs an administrator's approval on the controlled computer. Permissions are stored outside the config file, in a part of the registry that only administrators can change. `seam allow` and `seam deny` ask for the approval, and a change applies at once.
 - After the Windows prompt, `seam allow` asks its own question, which names the computer, the permissions and the start of the computer's key. The Windows prompt cannot show those, and neither a normal program nor an agent can answer the question. It warns when Windows gives programs administrator rights without asking, because `control` then means everything.
 - A refusal says which permission is missing, on which computer, and what to run there.

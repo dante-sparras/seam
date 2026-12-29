@@ -8,7 +8,7 @@ use std::{
 };
 
 use seam_core::{
-    Act, Agent, ComputerId, Look, Obstacle, Permission, Permissions, Presence, RealAct,
+    Act, Agent, ComputerId, Look, Obstacle, Permission, Permissions, Presence, RealAct, Shared,
     USUAL_IDLE_TIME,
 };
 use tempfile::TempDir;
@@ -38,6 +38,10 @@ impl ThisComputer for Slow {
 
     fn presence(&self) -> Presence {
         Presence::new(Duration::ZERO, USUAL_IDLE_TIME)
+    }
+
+    fn agree_with(&self, theirs: Shared) -> Shared {
+        theirs
     }
 
     fn look(&self, _: Agent, _: Look) -> Answering {

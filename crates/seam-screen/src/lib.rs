@@ -1,12 +1,13 @@
 mod capture;
+mod desk;
 mod encode;
 
-use seam_core::{Monitor, Position};
+use seam_core::{DeskMonitor, Monitor, Position};
 use thiserror::Error;
 
 pub use capture::PhysicalPixels;
 pub use capture::is_ordinary_desktop_shown;
-use capture::{copy_pixels, unnumbered_monitors};
+use capture::{copy_pixels, found_monitors, unnumbered_monitors};
 use encode::png_from_bgrx;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,6 +37,27 @@ pub enum ScreenError {
     Windows(#[from] windows::core::Error),
     #[error("the picture could not be saved as a PNG: {0}")]
     Png(#[from] png::EncodingError),
+}
+
+pub fn monitors_on_the_desk() -> Result<Vec<DeskMonitor>, ScreenError> {
+    let _physical_pixels = PhysicalPixels::on_this_thread();
+    let found = found_monitors()?;
+    let numbered = numbered(found.iter().map(|each| each.monitor).collect());
+    let number_of = |monitor: &Monitor| {
+        let is_it = |other: &&Monitor| (other.left, other.top) == (monitor.left, monitor.top);
+        numbered.iter().find(is_it).copied().unwrap_or(*monitor)
+    };
+    let sized: Vec<_> = found
+        .into_iter()
+        .map(|each| desk::Reported {
+            monitor: number_of(&each.monitor),
+            reported_pixels_per_inch: each.reported_pixels_per_inch,
+            scaled_pixels_per_inch: each.scaled_pixels_per_inch,
+        })
+        .collect();
+    let mut monitors = desk::on_the_desk(&sized);
+    monitors.sort_by_key(|each| each.monitor.number);
+    Ok(monitors)
 }
 
 pub fn take_picture(number: Option<u32>) -> Result<Picture, ScreenError> {

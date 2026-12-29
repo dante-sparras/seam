@@ -13,12 +13,14 @@ use seam_core::{
 use windows::Win32::Foundation::ERROR_SERVICE_DOES_NOT_EXIST;
 use windows_service::{
     service::{
-        ServiceAccess, ServiceErrorControl, ServiceInfo, ServiceStartType, ServiceState,
+        Service, ServiceAccess, ServiceErrorControl, ServiceInfo, ServiceStartType, ServiceState,
         ServiceType,
     },
     service_manager::{ServiceManager, ServiceManagerAccess},
 };
 
+const NEXT_PROGRAM: &str = "seam-service.next.exe";
+const PREVIOUS_PROGRAM: &str = "seam-service.previous.exe";
 const TIME_TO_CHANGE: Duration = Duration::from_secs(10);
 const PAUSE: Duration = Duration::from_millis(100);
 
@@ -76,6 +78,10 @@ fn copy_and_register(
     };
     let access = ServiceAccess::START | ServiceAccess::QUERY_STATUS;
     let service = manager.create_service(&info, access)?;
+    start(&service, folder)
+}
+
+fn start(service: &Service, folder: &Path) -> anyhow::Result<()> {
     service.start::<&str>(&[])?;
     wait_until(|| match service.query_status()?.current_state {
         ServiceState::Running => Ok(true),
@@ -85,6 +91,53 @@ fn copy_and_register(
         ),
         _ => Ok(false),
     })
+}
+
+pub fn update(instance: &Instance) -> anyhow::Result<()> {
+    let folder = folder_only_administrators_can_change(instance)?;
+    if std::env::current_exe()?.starts_with(&folder) {
+        bail!("the installed copy cannot replace itself. Run the new copy of {SERVICE_PROGRAM}");
+    }
+    let manager = ServiceManager::local_computer(None::<&str>, ServiceManagerAccess::CONNECT)?;
+    let name = service_name(instance);
+    let access = ServiceAccess::STOP | ServiceAccess::START | ServiceAccess::QUERY_STATUS;
+    let service = manager.open_service(&name, access).with_context(|| {
+        format!("cannot update {name}. Is it installed, and are you an administrator?")
+    })?;
+    let program = folder.join(SERVICE_PROGRAM);
+    let (next, previous) = (folder.join(NEXT_PROGRAM), folder.join(PREVIOUS_PROGRAM));
+    fs::copy(std::env::current_exe()?, &next)
+        .with_context(|| format!("cannot write {}", next.display()))?;
+
+    let swapped = stop(&service).and_then(|()| {
+        remove_when_unlocked(|| fs::remove_file(&previous))?;
+        wait_until(|| Ok(fs::rename(&program, &previous).is_ok()))?;
+        fs::rename(&next, &program)?;
+        start(&service, &folder)
+    });
+    if let Err(error) = swapped {
+        if previous.exists() {
+            let _ = stop(&service);
+            let _ = wait_until(|| Ok(fs::rename(&previous, &program).is_ok()));
+        }
+        let is_back = start(&service, &folder).is_ok();
+        let state = if is_back {
+            "the previous one runs again"
+        } else {
+            "the previous one does not start either"
+        };
+        return Err(error).with_context(|| format!("{name} was not updated, and {state}"));
+    }
+    let _ = fs::remove_file(&previous);
+    Ok(())
+}
+
+fn stop(service: &Service) -> anyhow::Result<()> {
+    if service.query_status()?.current_state != ServiceState::Stopped {
+        service.stop()?;
+        wait_until(|| Ok(service.query_status()?.current_state == ServiceState::Stopped))?;
+    }
+    Ok(())
 }
 
 pub fn uninstall(instance: &Instance) -> anyhow::Result<()> {
@@ -106,10 +159,7 @@ fn unregister(manager: &ServiceManager, instance: &Instance) -> anyhow::Result<(
     let access = ServiceAccess::STOP | ServiceAccess::QUERY_STATUS | ServiceAccess::DELETE;
     match manager.open_service(&name, access) {
         Ok(service) => {
-            if service.query_status()?.current_state != ServiceState::Stopped {
-                service.stop()?;
-                wait_until(|| Ok(service.query_status()?.current_state == ServiceState::Stopped))?;
-            }
+            stop(&service)?;
             service.delete()?;
         }
         Err(windows_service::Error::Winapi(error))

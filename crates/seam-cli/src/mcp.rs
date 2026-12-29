@@ -94,7 +94,7 @@ struct Who {
 struct Question {
     #[schemars(description = "The paired computer's name, from `computers`")]
     computer: String,
-    #[schemars(with = "String", description = "see, control or secure-desktop")]
+    #[schemars(with = "String", description = "see, control, secure-desktop or share")]
     permission: Permission,
 }
 

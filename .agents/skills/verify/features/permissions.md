@@ -7,7 +7,7 @@ A person decides, on each computer, what every paired computer may do to it.
 
 ## Sub-features
 
-- `seam allow <computer> <permission>...` lets a paired computer do something to this one, after an administrator approves it and says yes to Seam's own question. The permissions are `see`, `control` and `secure-desktop`.
+- `seam allow <computer> <permission>...` lets a paired computer do something to this one, after an administrator approves it and says yes to Seam's own question. The permissions are `see`, `control` and `secure-desktop` for agents, and `share` for the shared mouse, keyboard and clipboard.
 - `seam deny <computer> <permission>...` takes it back, also after approval.
 - `seam unpair <computer>` takes away all of them, so pairing it again gives it nothing. When the approval is refused, the computer is unpaired all the same, and the command says how to take them away later.
 - `seam check <computer> <permission>` asks a paired computer whether it lets this one do something. It ends with exit code 1 when it does not.

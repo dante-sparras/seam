@@ -47,7 +47,10 @@ pub fn run_installed_service_program(instance: &Instance, arguments: &str) -> an
     let ended = unsafe { WaitForSingleObject(process.0, INFINITE) } == WAIT_OBJECT_0;
     unsafe { GetExitCodeProcess(process.0, &mut code) }?;
     if !ended || code != 0 {
-        bail!("nothing changed, because the question was answered with no or the change failed");
+        bail!(
+            "nothing changed. The question was answered with no, or the installed service is older \
+             than this Seam. To update it, run as an administrator: seam-service update --instance {instance}"
+        );
     }
     Ok(())
 }

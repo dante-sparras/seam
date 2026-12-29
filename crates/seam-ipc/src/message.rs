@@ -1,8 +1,8 @@
 use std::{io, time::Duration};
 
 use seam_core::{
-    Act, AgentName, ComputerId, ComputerName, Effect, LONGEST_REQUEST, LONGEST_SHORT_REQUEST, Look,
-    Obstacle, Permission, Permissions, Presence, RealAct, Screenshot, Seen,
+    Act, AgentName, ComputerId, ComputerName, Effect, LONGEST_REQUEST, LONGEST_SHORT_REQUEST,
+    Layout, Look, Obstacle, Permission, Permissions, Presence, RealAct, Screenshot, Seen, Side,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::io::{AsyncBufRead, AsyncBufReadExt, AsyncReadExt, AsyncWrite, AsyncWriteExt};
@@ -58,6 +58,8 @@ pub enum AppRequest {
     PairWith {
         computer: String,
     },
+    Layout,
+    ChangeLayout(LayoutChange),
     Unpair {
         computer: ComputerId,
     },
@@ -102,10 +104,37 @@ pub enum AppReply {
     Whereabouts(Whereabouts),
     Pairing(Pairing),
     Unpaired(Result<bool, String>),
+    Layout(Layout),
+    LayoutChanged(Result<Layout, String>),
     Check(Result<(), Obstacle>),
     Screenshot(Result<Screenshot, Obstacle>),
     Look(Result<Seen, Obstacle>),
     Act(Result<Effect, Obstacle>),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum LayoutChange {
+    ChooseMain {
+        computer: ComputerId,
+    },
+    LeaveOut {
+        computer: ComputerId,
+        is_left_out: bool,
+    },
+    MoveTo {
+        computer: ComputerId,
+        left: i32,
+        top: i32,
+    },
+    MoveBeside {
+        computer: ComputerId,
+        side: Side,
+        other: ComputerId,
+    },
+    TakeOut {
+        computer: ComputerId,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]

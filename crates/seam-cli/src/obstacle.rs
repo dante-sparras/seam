@@ -30,5 +30,6 @@ pub fn deed(permission: Permission) -> &'static str {
         Permission::See => "see it",
         Permission::Control => "control it",
         Permission::SecureDesktop => "use its login screen and approval prompts",
+        Permission::Share => "share its mouse, keyboard and clipboard with it",
     }
 }

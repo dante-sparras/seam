@@ -42,14 +42,23 @@ fn question(computer: ComputerId, name: &ComputerName, permissions: &[Permission
         .iter()
         .map(|permission| format!("\n    •  {}", deed(*permission)))
         .collect();
-    let warning = if permissions.contains(&Permission::Control) && approves_silently() {
+    let gives_the_keyboard = [Permission::Control, Permission::Share]
+        .iter()
+        .any(|permission| permissions.contains(permission));
+    let warning = if gives_the_keyboard && approves_silently() {
         "\n\nWarning: Windows on this computer gives programs administrator rights without asking. \
          Whoever controls it can therefore change anything on it, also these permissions."
     } else {
         ""
     };
+    let is_only_for_the_person = permissions == [Permission::Share];
+    let agents = if is_only_for_the_person {
+        ""
+    } else {
+        ", and the agents on it,"
+    };
     format!(
-        "Let the computer called {name}, and the agents on it, do this to this computer?\n{deeds}\n\n\
+        "Let the computer called {name}{agents} do this to this computer?\n{deeds}\n\n\
          Its key starts with {}. To be sure it is the right computer, run \"seam status\" on it \
          and compare.{warning}",
         computer.start()
@@ -61,6 +70,9 @@ fn deed(permission: Permission) -> &'static str {
         Permission::See => "See the screen",
         Permission::Control => "Use the mouse and keyboard",
         Permission::SecureDesktop => "Use the login screen and administrator prompts",
+        Permission::Share => {
+            "Let its mouse and keyboard cross to this one, and share the clipboard"
+        }
     }
 }
 

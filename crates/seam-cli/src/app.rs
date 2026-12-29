@@ -1,11 +1,11 @@
 use anyhow::{Context, bail};
 use seam_core::{
-    Act, AgentName, ComputerId, ComputerName, Effect, Instance, Look, Obstacle, Permission,
+    Act, AgentName, ComputerId, ComputerName, Effect, Instance, Layout, Look, Obstacle, Permission,
     RealAct, Screenshot, Seen,
 };
 use seam_ipc::{
-    Answer, App, AppReply, AppRequest, Computer, Endpoint, Pairing, ThisComputer, Whereabouts, ask,
-    current_account,
+    Answer, App, AppReply, AppRequest, Computer, Endpoint, LayoutChange, Pairing, ThisComputer,
+    Whereabouts, ask, current_account,
 };
 
 const UNREACHABLE: &str = "cannot reach the Seam app on this computer";
@@ -137,6 +137,23 @@ impl RunningApp {
         };
         match self.ask(&request).await? {
             AppReply::Act(result) => Ok(result),
+            other => bail!("the app gave an unexpected answer: {other:?}"),
+        }
+    }
+
+    pub async fn layout(&self) -> anyhow::Result<Layout> {
+        match self.ask(&AppRequest::Layout).await? {
+            AppReply::Layout(layout) => Ok(layout),
+            other => bail!("the app gave an unexpected answer: {other:?}"),
+        }
+    }
+
+    pub async fn change_layout(
+        &self,
+        change: LayoutChange,
+    ) -> anyhow::Result<Result<Layout, String>> {
+        match self.ask(&AppRequest::ChangeLayout(change)).await? {
+            AppReply::LayoutChanged(changed) => Ok(changed),
             other => bail!("the app gave an unexpected answer: {other:?}"),
         }
     }

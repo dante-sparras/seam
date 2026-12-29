@@ -68,10 +68,12 @@ pub async fn change(instance: &Instance, change: Change, subject: &Subject) -> a
 
 pub fn take_all_away(instance: &Instance, computer: ComputerId) -> anyhow::Result<()> {
     let store = PermissionStore::of(instance);
-    if store.permissions_of(computer).is_empty() {
+    let given = store.permissions_of(computer);
+    if given.is_empty() {
         return Ok(());
     }
-    let all = Permission::ALL.map(Permission::name).join(" ");
+    let all: Vec<_> = given.into_iter().map(Permission::name).collect();
+    let all = all.join(" ");
     let arguments = format!("deny --instance {instance} --computer {computer} {all}");
     elevation::run_installed_service_program(instance, &arguments)?;
     if !store.permissions_of(computer).is_empty() {

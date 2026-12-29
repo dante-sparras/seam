@@ -2,7 +2,7 @@ use std::{pin::Pin, time::Duration};
 
 use seam_core::{
     Act, Agent, AgentName, ComputerId, Effect, LONGEST_SHORT_REQUEST, Look, Obstacle, Permission,
-    Permissions, Presence, RealAct, Screenshot, Seen,
+    Permissions, Presence, RealAct, Screenshot, Seen, Shared,
 };
 use serde::{Deserialize, Serialize};
 
@@ -17,6 +17,7 @@ pub enum RemoteRequest {
         permission: Permission,
     },
     Presence,
+    Agree(Box<Shared>),
     Screenshot {
         agent: AgentName,
         monitor: Option<u32>,
@@ -37,16 +38,17 @@ pub enum RemoteRequest {
 }
 
 impl RemoteRequest {
-    pub fn needs(&self) -> Permission {
+    pub fn needs(&self) -> Option<Permission> {
         match self {
-            Self::Check { permission } => *permission,
-            Self::Presence | Self::Screenshot { .. } | Self::Look { .. } => Permission::See,
-            Self::Act { .. } | Self::UseRealInput { .. } => Permission::Control,
+            Self::Agree(_) => None,
+            Self::Check { permission } => Some(*permission),
+            Self::Presence | Self::Screenshot { .. } | Self::Look { .. } => Some(Permission::See),
+            Self::Act { .. } | Self::UseRealInput { .. } => Some(Permission::Control),
         }
     }
 
     pub(crate) fn is_short(&self) -> bool {
-        matches!(self, Self::Check { .. } | Self::Presence)
+        matches!(self, Self::Check { .. } | Self::Presence | Self::Agree(_))
     }
 
     pub(crate) fn ends_with_its_asker(&self) -> bool {
@@ -59,7 +61,9 @@ impl RemoteRequest {
 
     pub(crate) fn time_to_answer(&self) -> Duration {
         match self {
-            Self::Check { .. } | Self::Presence => LONGEST_SHORT_REQUEST - TIME_ON_THE_WAY,
+            Self::Check { .. } | Self::Presence | Self::Agree(_) => {
+                LONGEST_SHORT_REQUEST - TIME_ON_THE_WAY
+            }
             Self::Screenshot { .. } | Self::Look { .. } | Self::Act { .. } => {
                 Duration::from_secs(15)
             }
@@ -76,6 +80,7 @@ impl RemoteRequest {
 pub enum RemoteReply {
     Allowed,
     Presence(Presence),
+    Agreed(Box<Shared>),
     Screenshot(Screenshot),
     Seen(Seen),
     Done(Effect),
@@ -101,6 +106,7 @@ pub type Answering = Pin<Box<dyn Future<Output = Result<RemoteAnswer, Obstacle>>
 pub trait ThisComputer: Send + Sync + 'static {
     fn permissions_of(&self, other: ComputerId) -> Permissions;
     fn presence(&self) -> Presence;
+    fn agree_with(&self, theirs: Shared) -> Shared;
     fn take_screenshot(&self, agent: Agent, monitor: Option<u32>) -> Answering;
     fn look(&self, agent: Agent, look: Look) -> Answering;
     fn act(&self, agent: Agent, act: Act) -> Answering;

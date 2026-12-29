@@ -48,3 +48,8 @@ pub fn id_of(public_key: &[u8]) -> ComputerId {
     id.copy_from_slice(digest(&SHA256, public_key).as_ref());
     ComputerId::from_bytes(id)
 }
+
+pub fn own_id(folder: &Path) -> io::Result<ComputerId> {
+    fs::create_dir_all(folder)?;
+    Ok(Identity::load_or_create(folder)?.id)
+}

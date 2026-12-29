@@ -16,7 +16,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 use tokio::{
     io::{Join, join},
-    sync::{Notify, Semaphore},
+    sync::{Notify, Semaphore, watch},
     task::JoinSet,
     time::{Instant, sleep, timeout},
 };
@@ -116,6 +116,7 @@ struct Shared {
     state: Mutex<State>,
     dial_now: Notify,
     pairing_replaced: Notify,
+    links_made: watch::Sender<u64>,
 }
 
 pub struct Network {
@@ -159,6 +160,7 @@ impl Network {
             }),
             dial_now: Notify::new(),
             pairing_replaced: Notify::new(),
+            links_made: watch::Sender::new(0),
         });
         let mut background = JoinSet::new();
         background.spawn(Arc::clone(&shared).answer_callers());
@@ -189,6 +191,10 @@ impl Network {
 
     pub fn this_computer(&self) -> (&ComputerName, ComputerId) {
         (&self.shared.name, self.shared.id)
+    }
+
+    pub fn links_made(&self) -> watch::Receiver<u64> {
+        self.shared.links_made.subscribe()
     }
 
     pub async fn ask(
@@ -618,6 +624,7 @@ impl Shared {
         };
         if state.links.add_unless_duplicate(proven.id, link) {
             let _ = state.trusted.reached_at(proven.id, address);
+            self.links_made.send_modify(|count| *count += 1);
         }
     }
 
@@ -666,11 +673,12 @@ impl Shared {
     }
 
     async fn outcome_of(&self, from: ComputerId, request: RemoteRequest) -> (Outcome, Vec<u8>) {
-        let permission = request.needs();
         let Some(known_as) = self.state().trusted.name_of(from).cloned() else {
             return failed("the computers are not paired any more");
         };
-        if !self.may(from, permission) {
+        if let Some(permission) = request.needs()
+            && !self.may(from, permission)
+        {
             return without_payload(Obstacle::Refused {
                 permission,
                 known_as,
@@ -685,6 +693,13 @@ impl Shared {
         let answering = match request {
             RemoteRequest::Check { .. } => {
                 return (Outcome::Reply(RemoteReply::Allowed), Vec::new());
+            }
+            RemoteRequest::Agree(theirs) => {
+                let agreed = self.this_computer.agree_with(*theirs);
+                return (
+                    Outcome::Reply(RemoteReply::Agreed(Box::new(agreed))),
+                    Vec::new(),
+                );
             }
             RemoteRequest::Presence => {
                 let presence = self.this_computer.presence();

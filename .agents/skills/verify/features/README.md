@@ -6,6 +6,7 @@ Every user-facing feature, with the driver that proves it. CI runs every driver.
 | --- | --- |
 | [computers](computers.md) | Lists the computers, and where the person is |
 | [control](control.md) | Reads and controls windows of a paired computer in the background |
+| [layout](layout.md) | Arranges the computers and chooses the main one, the same on all of them |
 | [mcp](mcp.md) | Offers the commands for agents as an MCP server |
 | [oversight](oversight.md) | Shows, stops and logs what agents do |
 | [pair](pair.md) | Pairs two computers by comparing a code |
